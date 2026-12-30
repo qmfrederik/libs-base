@@ -1789,8 +1789,17 @@ static BOOL isPlistObject(id o)
 {
   id	obj = [self objectForKey: defaultName];
 
-  if (obj != nil && [obj isKindOfClass: NSStringClass])
-    return obj;
+  if (obj != nil)
+    {
+      if ([obj isKindOfClass: NSStringClass])
+	{
+	  return obj;
+	}
+      if ([obj isKindOfClass: NSNumberClass])
+	{
+	  return [obj stringValue];
+	}
+    }
   return nil;
 }
 

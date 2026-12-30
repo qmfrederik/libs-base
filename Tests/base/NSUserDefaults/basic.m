@@ -19,6 +19,24 @@ int main()
   PASS(a != nil, "NSLanguages array exists")
 NSLog(@"NSLanguages: %@", a);
 
+  [defs setObject: [NSNumber numberWithInt: 42] forKey: @"aValue"];
+  PASS_EQUAL([defs stringForKey: @"aValue"], @"42",
+    "-stringForKey: returns an integer as a string")
+  [defs setDouble: 1.5 forKey: @"aValue"];
+  PASS_EQUAL([defs stringForKey: @"aValue"], @"1.5",
+    "-stringForKey: returns a double as a string")
+  [defs setBool: YES forKey: @"aValue"];
+  PASS_EQUAL([defs stringForKey: @"aValue"], @"1",
+    "-stringForKey: returns YES as 1")
+  [defs setBool: NO forKey: @"aValue"];
+  PASS_EQUAL([defs stringForKey: @"aValue"], @"0",
+    "-stringForKey: returns NO as 0")
+  [defs setObject: [NSArray arrayWithObject: @"a"] forKey: @"aValue"];
+  PASS([defs stringForKey: @"aValue"] == nil,
+    "-stringForKey: returns nil for an array")
+  [defs removeObjectForKey: @"aValue"];
+  [defs removeObjectForKey: @"aDouble"];
+
   END_SET("NSUserDefaults basic")
   return 0;
 }

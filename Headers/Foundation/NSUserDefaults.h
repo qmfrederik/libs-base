@@ -445,7 +445,8 @@ GS_EXPORT_CLASS
 
 /**
  * Looks up a value for a specified default using -objectForKey:
- * and checks that it is an NSString.  Returns nil if it is not.
+ * and returns it if it is an NSString, or its string value if it is an
+ * NSNumber (a boolean being "1" or "0").  Returns nil otherwise.
  */
 - (NSString*) stringForKey: (NSString*)defaultName;
 
