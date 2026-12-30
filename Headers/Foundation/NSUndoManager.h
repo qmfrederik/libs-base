@@ -27,6 +27,7 @@
 #if	OS_API_VERSION(GS_API_MACOSX, GS_API_LATEST)
 
 #import	<Foundation/NSObject.h>
+#import	<GNUstepBase/GSBlocks.h>
 
 #if	defined(__cplusplus)
 extern "C" {
@@ -36,6 +37,9 @@ extern "C" {
 @class NSString;
 @class NSMutableArray;
 @class NSInvocation;
+
+/** The type of a block registered as an undo action. */
+DEFINE_BLOCK_TYPE(GSUndoHandler, void, id);
 
 /** Defines run loop ordering for closing undo groupings. */
 enum {
@@ -130,6 +134,10 @@ GS_EXPORT_CLASS
 - (void) registerUndoWithTarget: (id)target
 		       selector: (SEL)aSelector
 			 object: (id)anObject;
+#if OS_API_VERSION(MAC_OS_X_VERSION_10_11, GS_API_LATEST)
+- (void) registerUndoWithTarget: (id)target
+			handler: (GSUndoHandler)handler;
+#endif
 - (void) removeAllActions;
 - (void) removeAllActionsWithTarget: (id)target;
 - (NSArray*) runLoopModes;

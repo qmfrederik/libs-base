@@ -32,6 +32,56 @@
 #import "Foundation/NSUndoManager.h"
 
 /*
+ *	Private class for an undo action registered with a block.  Like an
+ *	NSInvocation it has a target which is not retained.
+ */
+@interface	GSUndoBlockAction : NSObject
+{
+  id		_target;
+  GSUndoHandler	_handler;
+}
+- (id) initWithTarget: (id)target handler: (GSUndoHandler)handler;
+- (void) invoke;
+- (SEL) selector;
+- (id) target;
+@end
+
+@implementation	GSUndoBlockAction
+
+- (void) dealloc
+{
+  RELEASE((id)_handler);
+  [super dealloc];
+}
+
+- (id) initWithTarget: (id)target handler: (GSUndoHandler)handler
+{
+  if (nil != (self = [super init]))
+    {
+      _target = target;
+      _handler = (GSUndoHandler)[(id)handler copy];
+    }
+  return self;
+}
+
+- (void) invoke
+{
+  CALL_BLOCK(_handler, _target);
+}
+
+- (SEL) selector
+{
+  return (SEL)0;
+}
+
+- (id) target
+{
+  return _target;
+}
+
+@end
+
+/*
  *	Private class for grouping undo/redo actions.
  */
 @interface	PrivateUndoGroup : NSObject
@@ -43,7 +93,7 @@
 - (NSMutableArray*) actions;
 
 - (NSString*) actionName;
-- (void) addInvocation: (NSInvocation*)inv;
+- (void) addInvocation: (id)inv;
 - (id) initWithParent: (PrivateUndoGroup*)parent;
 - (void) orphan;
 - (PrivateUndoGroup*) parent;
@@ -64,7 +114,7 @@
   return actionName;
 }
 
-- (void) addInvocation: (NSInvocation*)inv
+- (void) addInvocation: (id)inv
 {
   if (actions == nil)
     {
@@ -153,10 +203,49 @@
  */
 @interface NSUndoManager (Private)
 - (void) _begin;
+- (void) _beginForRegistration;
 - (void) _loop: (id)arg;
+- (void) _registered;
 @end
 
 @implementation NSUndoManager (Private)
+/* Ensures that there is a group to which an action can be added.
+ */
+- (void) _beginForRegistration
+{
+  if (_group == nil)
+    {
+      if ([self groupsByEvent])
+	{
+	  [self _begin];
+	}
+      else
+	{
+	  [NSException raise: NSInternalInconsistencyException
+		       format: @"registerUndo without beginUndoGrouping"];
+	}
+    }
+}
+
+/* Performs the work needed after an action has been added to a group.
+ */
+- (void) _registered
+{
+  if (_isUndoing == NO && _isRedoing == NO)
+    {
+      [_redoStack removeAllObjects];
+    }
+  if ((_runLoopGroupingPending == NO) && ([self groupsByEvent] == YES))
+    {
+      [[NSRunLoop currentRunLoop] performSelector: @selector(_loop:)
+					   target: self
+					 argument: nil
+					    order: NSUndoCloseGroupingRunLoopOrdering
+					    modes: _modes];
+      _runLoopGroupingPending = YES;
+    }
+}
+
 /* This method is used to begin undo grouping internally.
  * It's necessary to have a different mechanism from the -beginUndoGrouping
  * because it seems that in MacOS X a call to -beginUndoGrouping when at the
@@ -736,18 +825,7 @@
       NSInvocation	*inv;
       PrivateUndoGroup	*g;
 
-      if (_group == nil)
-	{
-	  if ([self groupsByEvent])
-	    {
-	      [self _begin];
-	    }
-	  else
-	    {
-	      [NSException raise: NSInternalInconsistencyException
-			   format: @"registerUndo without beginUndoGrouping"];
-	    }
-	}
+      [self _beginForRegistration];
       g = _group;
       sig = [target methodSignatureForSelector: aSelector];
       NSAssert2(sig,@"No methodSignatureForSelector:%@ for target of class %@",
@@ -759,19 +837,28 @@
       [inv setSelector: aSelector];
       [inv setArgument: &anObject atIndex: 2];
       [g addInvocation: inv];
-      if (_isUndoing == NO && _isRedoing == NO)
-	{
-	  [_redoStack removeAllObjects];
-	}
-      if ((_runLoopGroupingPending == NO) && ([self groupsByEvent] == YES))
-	{
-	  [[NSRunLoop currentRunLoop] performSelector: @selector(_loop:)
-				      target: self
-				      argument: nil
-				      order: NSUndoCloseGroupingRunLoopOrdering
-				      modes: _modes];
-	  _runLoopGroupingPending = YES;
-	}
+      [self _registered];
+    }
+}
+
+/**
+ * Registers an undo operation performed by calling handler with target.
+ * The target is not retained.  In all other respects this behaves like
+ * [-registerUndoWithTarget:selector:object:]
+ */
+- (void) registerUndoWithTarget: (id)target
+			handler: (GSUndoHandler)handler
+{
+  if (_disableCount == 0)
+    {
+      GSUndoBlockAction	*action;
+
+      [self _beginForRegistration];
+      action = [[GSUndoBlockAction alloc] initWithTarget: target
+						 handler: handler];
+      [_group addInvocation: action];
+      RELEASE(action);
+      [self _registered];
     }
 }
 
