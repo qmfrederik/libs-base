@@ -610,7 +610,13 @@ typedef	struct	{
   NSPropertyListMutabilityOptions opt;
   BOOL		key;
   BOOL		old;
+  unsigned	depth;		// number of containers being parsed
 } pldata;
+
+/* Containers nested more deeply than this are rejected, so that the
+ * recursive parser can't exhaust the stack.
+ */
+#define	PL_MAX_DEPTH	512
 
 /*
  *	Property list parsing - skip whitespace keeping count of lines and
@@ -951,6 +957,16 @@ static id parsePlItem(pldata* pld) NS_RETURNS_RETAINED
     {
       return nil;
     }
+  if ((pld->ptr[pld->pos] == '{' || pld->ptr[pld->pos] == '(')
+    && pld->depth >= PL_MAX_DEPTH)
+    {
+      pld->err = @"containers nested too deeply";
+      return nil;
+    }
+  /* Any failure below aborts the whole parse, so the depth is only
+   * restored on the successful path.
+   */
+  pld->depth++;
   switch (pld->ptr[pld->pos])
     {
       case '{':
@@ -1377,6 +1393,7 @@ static id parsePlItem(pldata* pld) NS_RETURNS_RETAINED
 	result = parseUnquotedString(pld);
 	break;
     }
+  pld->depth--;
   if (YES == start && result != nil && nil == pld->err)
     {
       if (skipSpace(pld) == YES)
@@ -1446,6 +1463,7 @@ GSPropertyListFromStringsFormat(NSData *d)
   _pld.opt = NSPropertyListImmutable;
   _pld.key = NO;
   _pld.old = YES;	// OpenStep style
+  _pld.depth = 0;
   [NSPropertyListSerialization class];	// initialise
 
   dict = [[plDictionary allocWithZone: NSDefaultMallocZone()]
@@ -2879,6 +2897,7 @@ checkPL(id aPropertyList, NSPropertyListFormat aFormat)
             _pld.opt = anOption;
             _pld.key = NO;
             _pld.old = YES;	// OpenStep style
+            _pld.depth = 0;
             
             result = AUTORELEASE(parsePlItem(&_pld));
             if (_pld.old == NO)
