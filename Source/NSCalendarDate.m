@@ -2536,24 +2536,20 @@ static void outputValueWithFormat(int v, char *fldfmt, DescriptionInfo *info)
 {
   NSCalendarDate	*newDate;
 
-  if (NSShouldRetainWithZone(self, zone))
-    {
-      newDate = RETAIN(self);
-    }
-  else
-    {
-      newDate = (NSCalendarDate*)NSCopyObject(self, 0, zone);
+  /* The format and time zone can be changed, so we must never just retain
+   * the receiver.
+   */
+  newDate = (NSCalendarDate*)NSCopyObject(self, 0, zone);
 
-      if (newDate != nil)
+  if (newDate != nil)
+    {
+      if (_calendar_format != cformat)
 	{
-	  if (_calendar_format != cformat)
-	    {
-	      newDate->_calendar_format = [_calendar_format copyWithZone: zone];
-	    }
-	  if (_time_zone != localTZ)
-	    {
-	      newDate->_time_zone = RETAIN(_time_zone);
-	    }
+	  newDate->_calendar_format = [_calendar_format copyWithZone: zone];
+	}
+      if (_time_zone != localTZ)
+	{
+	  newDate->_time_zone = RETAIN(_time_zone);
 	}
     }
   return newDate;
