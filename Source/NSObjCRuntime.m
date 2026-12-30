@@ -30,6 +30,7 @@
 #endif
 
 #import "Foundation/NSException.h"
+#import "GSPrivate.h"
 
 /**
  * Returns a string object containing the name for
@@ -50,17 +51,24 @@ NSStringFromProtocol(Protocol *aProtocol)
 GS_DECLARE Protocol *
 NSProtocolFromString(NSString *aProtocolName)
 {
+  Protocol	*protocol = (Protocol*)0;
+
   if (aProtocolName != nil)
     {
-      int	len = [aProtocolName length];
-      char	buf[len+1];
+      NSUInteger	len;
 
-      [aProtocolName getCString: buf
-		      maxLength: len + 1
-		       encoding: NSASCIIStringEncoding];
-      return GSProtocolFromName (buf);
+      len = [aProtocolName lengthOfBytesUsingEncoding: NSUTF8StringEncoding];
+      GS_BEGINITEMBUF(buf, len + 1, char)
+
+      if ([aProtocolName getCString: buf
+			  maxLength: len + 1
+			   encoding: NSUTF8StringEncoding])
+	{
+	  protocol = GSProtocolFromName(buf);
+	}
+      GS_ENDITEMBUF()
     }
-  return (Protocol*)0;
+  return protocol;
 }
 
 /**
@@ -82,17 +90,24 @@ NSStringFromSelector(SEL aSelector)
 GS_DECLARE SEL
 NSSelectorFromString(NSString *aSelectorName)
 {
+  SEL	selector = (SEL)0;
+
   if (aSelectorName != nil)
     {
-      int	len = [aSelectorName length];
-      char	buf[len+1];
+      NSUInteger	len;
 
-      [aSelectorName getCString: buf
-		      maxLength: len + 1
-		       encoding: NSASCIIStringEncoding];
-      return sel_registerName (buf);
+      len = [aSelectorName lengthOfBytesUsingEncoding: NSUTF8StringEncoding];
+      GS_BEGINITEMBUF(buf, len + 1, char)
+
+      if ([aSelectorName getCString: buf
+			  maxLength: len + 1
+			   encoding: NSUTF8StringEncoding])
+	{
+	  selector = sel_registerName(buf);
+	}
+      GS_ENDITEMBUF()
     }
-  return (SEL)0;
+  return selector;
 }
 
 /**

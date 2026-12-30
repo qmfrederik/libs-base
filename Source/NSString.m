@@ -5385,7 +5385,8 @@ static NSFileManager *fm = nil;
   unsigned	length = originalLength;
   unsigned	aLength = [aString length];
   unsigned	root;
-  unichar	buf[length+aLength+1];
+  NSString	*result;
+  GS_BEGINITEMBUF(buf, length+aLength+1, unichar)
 
   root = rootOf(aString, aLength);
 
@@ -5493,7 +5494,9 @@ static NSFileManager *fm = nil;
 	    }
 	}
     }
-  return [NSStringClass stringWithCharacters: buf length: length];
+  result = [NSStringClass stringWithCharacters: buf length: length];
+  GS_ENDITEMBUF()
+  return result;
 }
 
 - (NSString*) stringByAppendingPathExtension: (NSString*)aString

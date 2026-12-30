@@ -84,6 +84,7 @@ function may be incorrect
 #import "Foundation/NSValue.h"
 #import "Foundation/NSCharacterSet.h"
 #import "Foundation/NSString.h"
+#import "GSPrivate.h"
 
 #import "GNUstepBase/NSURL+GNUstepBase.h"
 
@@ -1704,7 +1705,7 @@ static NSUInteger	urlAlign;
 
   if (myData->host != 0)
     {
-      char	buf[strlen(myData->host)+1];
+      GS_BEGINITEMBUF(buf, strlen(myData->host) + 1, char)
 
       if (*myData->host == '[')
 	{
@@ -1720,6 +1721,7 @@ static NSUInteger	urlAlign;
           unescape(myData->host, buf);
 	}
       host = [NSString stringWithUTF8String: buf];
+      GS_ENDITEMBUF()
     }
   return host;
 }

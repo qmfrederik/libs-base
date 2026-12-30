@@ -248,6 +248,39 @@ int main()
   testReplace(@"x", @"abc", @"", @"abc", 0);    // no match
   testReplace(@"a", @"aaa", @"b", @"bbb", 3);   // non-empty result
 
+  {
+    /* Longer than the stack of any thread. */
+    NSString		*long_ = [@"" stringByPaddingToLength: 16 * 1024 * 1024
+					   withString: @"a"
+				      startingAtIndex: 0];
+    NSRegularExpression	*r;
+    NSMutableString	*m = [NSMutableString stringWithString: @"x"];
+    NSTextCheckingResult	*match;
+
+    r = [NSRegularExpression regularExpressionWithPattern: @"x"
+						  options: 0
+						    error: NULL];
+    PASS([[r stringByReplacingMatchesInString: @"x"
+				      options: 0
+					range: NSMakeRange(0, 1)
+				 withTemplate: long_] length] == [long_ length],
+      "replacement copes with a very long template");
+    PASS([r replaceMatchesInString: m
+			   options: 0
+			     range: NSMakeRange(0, 1)
+		      withTemplate: long_] == 1
+      && [m length] == [long_ length],
+      "replacement in place copes with a very long template");
+    match = [r firstMatchInString: @"x"
+			  options: 0
+			    range: NSMakeRange(0, 1)];
+    PASS([[r replacementStringForResult: match
+			       inString: @"x"
+				 offset: 0
+			       template: long_] length] == [long_ length],
+      "replacement string for a result copes with a very long template");
+  }
+
   END_SET("NSRegularExpression")
 
   return 0;

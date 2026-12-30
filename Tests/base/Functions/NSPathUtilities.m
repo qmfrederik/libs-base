@@ -27,6 +27,17 @@ int main()
     o = NSHomeDirectoryForUser(@"non-existent-user"));
   PASS(nil == o, "home directory for non existent user is nil");
 
+  {
+    /* Longer than the stack of any thread. */
+    NSString	*name = [@"" stringByPaddingToLength: 16 * 1024 * 1024
+					  withString: @"a"
+				     startingAtIndex: 0];
+
+    PASS([[@"/x" stringByAppendingPathComponent: name] length]
+      == [name length] + 3,
+      "-stringByAppendingPathComponent: copes with a very long component");
+  }
+
   /* These functions have been removed in recent OSX but are retained in GNUstep
    */
 #if     defined(GNUSTEP_BASE_LIBRARY)

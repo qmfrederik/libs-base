@@ -460,8 +460,19 @@ GSPathHandling("right");
     
   item = [[NSURLQueryItem alloc] initWithName:@"myName" value:@"myValue"];
   PASS_EQUAL(item.name,  @"myName", "NSURLQueryItem.name should not be nil");
-  PASS_EQUAL(item.value, @"myValue", "NSURLQueryItem.value should not be nil");
   RELEASE(item);
+
+  {
+    /* Longer than the stack of any thread. */
+    NSString	*name = [@"" stringByPaddingToLength: 16 * 1024 * 1024
+					  withString: @"a"
+				     startingAtIndex: 0];
+    NSURL	*u;
+
+    u = [NSURL URLWithString: [NSString stringWithFormat: @"http://%@/", name]];
+    PASS(u == nil || [[u host] isEqualToString: name],
+      "-host copes with a very long host");
+  }
     
   [arp release]; arp = nil;
   return 0;

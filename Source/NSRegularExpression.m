@@ -950,10 +950,10 @@ rangeCallback(void *context, NSTextCheckingResult *match,
       UErrorCode	s = 0;
       uint32_t		length = [string length];
       uint32_t		replLength = [template length];
-      unichar		replacement[replLength];
       int32_t		outLength;
       URegularExpression *r;
       GS_BEGINITEMBUF(buffer, length, unichar)
+      GS_BEGINITEMBUF2(replacement, replLength, unichar)
 
       r = setupRegex(regex, string, buffer, length, opts, range, 0);
       [template getCharacters: replacement range: NSMakeRange(0, replLength)];
@@ -989,6 +989,7 @@ rangeCallback(void *context, NSTextCheckingResult *match,
 	  results = 0;
 	}
       uregex_close(r);
+      GS_ENDITEMBUF2()
       GS_ENDITEMBUF()
     }
   return results;
@@ -1003,10 +1004,10 @@ rangeCallback(void *context, NSTextCheckingResult *match,
   uint32_t	length = [string length];
   URegularExpression *r;
   uint32_t	replLength = [template length];
-  unichar	replacement[replLength];
   int32_t	outLength;
   NSString	*result = nil;
   GS_BEGINITEMBUF(buffer, length, unichar)
+  GS_BEGINITEMBUF2(replacement, replLength, unichar)
 
   r = setupRegex(regex, string, buffer, length, opts, range, 0);
   [template getCharacters: replacement range: NSMakeRange(0, replLength)];
@@ -1034,6 +1035,7 @@ rangeCallback(void *context, NSTextCheckingResult *match,
     }
 
   uregex_close(r);
+  GS_ENDITEMBUF2()
   GS_ENDITEMBUF()
   return result;
 }
@@ -1047,10 +1049,10 @@ rangeCallback(void *context, NSTextCheckingResult *match,
   NSRange	range = [result range];
   URegularExpression *r;
   uint32_t	replLength = [template length];
-  unichar	replacement[replLength];
   int32_t	outLength;
   NSString	*str = nil;
   GS_BEGINITEMBUF(buffer, range.length, unichar)
+  GS_BEGINITEMBUF2(replacement, replLength, unichar)
 
   r = setupRegex(regex,
 		 [string substringWithRange: range],
@@ -1083,6 +1085,7 @@ rangeCallback(void *context, NSTextCheckingResult *match,
 	}
     }
   uregex_close(r);
+  GS_ENDITEMBUF2()
   GS_ENDITEMBUF()
   return str;
 }

@@ -405,6 +405,24 @@ testHopeful = NO;
 
   END_SET("weakref")
 
+  START_SET("long names")
+  /* Longer than the stack of any thread. */
+  NSString	*name = [@"" stringByPaddingToLength: 16 * 1024 * 1024
+					  withString: @"a"
+				     startingAtIndex: 0];
+
+  PASS_EQUAL(NSStringFromSelector(NSSelectorFromString(name)), name,
+    "NSSelectorFromString() copes with a very long name")
+  PASS(NSProtocolFromString(name) == nil,
+    "NSProtocolFromString() copes with a very long name")
+  PASS(NSProtocolFromString(@"NSCopying") == @protocol(NSCopying),
+    "NSProtocolFromString() finds a protocol")
+  PASS(NSProtocolFromString(@"\u00c9l\u00e9phant") == nil,
+    "NSProtocolFromString() returns nil for a non-ASCII name")
+  PASS_EQUAL(NSStringFromSelector(NSSelectorFromString(@"\u00e9:")),
+    @"\u00e9:", "NSSelectorFromString() copes with a non-ASCII name")
+  END_SET("long names")
+
   return 0;
 }
 
