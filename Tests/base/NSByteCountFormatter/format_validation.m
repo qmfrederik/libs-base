@@ -60,13 +60,34 @@ int main()
         [result rangeOfString: @"B"].location != NSNotFound),
        "1000 bytes in decimal produces valid output");
 
-  // Test that binary 1024 != decimal 1000
+  // Test that binary and decimal units differ
   [formatter setCountStyle: NSByteCountFormatterCountStyleBinary];
-  NSString *binary1024 = [formatter stringFromByteCount: 1024];
+  NSString *binary1000 = [formatter stringFromByteCount: 1000];
   [formatter setCountStyle: NSByteCountFormatterCountStyleDecimal];
   NSString *decimal1000 = [formatter stringFromByteCount: 1000];
-  PASS(![binary1024 isEqualToString: decimal1000],
-       "Binary 1024 and decimal 1000 produce different formats");
+  PASS(![binary1000 isEqualToString: decimal1000],
+       "Binary and decimal styles format 1000 differently");
+
+  // File style counts in thousands and shows fractions of MB and larger
+  [formatter setCountStyle: NSByteCountFormatterCountStyleFile];
+  PASS_EQUAL([formatter stringFromByteCount: 1000], @"1 KB",
+    "1000 bytes is 1 KB in file style");
+  PASS_EQUAL([formatter stringFromByteCount: 1500000], @"1.5 MB",
+    "MB keeps a fraction digit");
+  PASS_EQUAL([formatter stringFromByteCount: 2400000000LL], @"2.4 GB",
+    "GB keeps fraction digits without trailing zeros");
+  PASS_EQUAL([formatter stringFromByteCount: 2000000], @"2 MB",
+    "a whole number of MB has no fraction");
+  [formatter setZeroPadsFractionDigits: YES];
+  PASS_EQUAL([formatter stringFromByteCount: 2400000000LL], @"2.40 GB",
+    "zero padding keeps trailing zeros");
+  [formatter setZeroPadsFractionDigits: NO];
+
+  [formatter setCountStyle: NSByteCountFormatterCountStyleMemory];
+  PASS_EQUAL([formatter stringFromByteCount: 1000], @"1000 bytes",
+    "1000 bytes is below 1 KB in memory style");
+  PASS_EQUAL([formatter stringFromByteCount: 1572864], @"1.5 MB",
+    "memory style counts in multiples of 1024");
 
   END_SET("NSByteCountFormatter format validation");
   return 0;

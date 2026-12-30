@@ -48,15 +48,15 @@
 #include	"GSInternal.h"
 GS_PRIVATE_INTERNAL(NSByteCountFormatter)
 
-// Unit definitions...
-#define KB ((double)1024.0)
-#define MB (KB * 1024.0)
-#define GB (MB * 1024.0)
-#define TB (GB * 1024.0)
-#define PB (TB * 1024.0)
-#define EB (PB * 1024.0)
-#define ZB (EB * 1024.0)
-#define YB (ZB * 1024.0)
+// Unit definitions, in terms of a local 'kilo' which depends on the count style
+#define KB (kilo)
+#define MB (KB * kilo)
+#define GB (MB * kilo)
+#define TB (GB * kilo)
+#define PB (TB * kilo)
+#define EB (PB * kilo)
+#define ZB (EB * kilo)
+#define YB (ZB * kilo)
 
 @implementation NSByteCountFormatter
   
@@ -81,9 +81,22 @@ GS_PRIVATE_INTERNAL(NSByteCountFormatter)
   return [self stringFromByteCount: byteCount];
 }
 
+/* The file and decimal styles count in thousands, as macOS does.
+ */
+- (double) _kilo
+{
+  if (internal->_countStyle == NSByteCountFormatterCountStyleMemory
+    || internal->_countStyle == NSByteCountFormatterCountStyleBinary)
+    {
+      return 1024.0;
+    }
+  return 1000.0;
+}
+
 - (NSByteCountFormatterUnits) _adaptiveSettings: (double)byteCount
 {
   NSByteCountFormatterUnits units = NSByteCountFormatterUseBytes;
+  double		    kilo = [self _kilo];
   
   if (byteCount >= KB) 
     {
@@ -122,9 +135,10 @@ GS_PRIVATE_INTERNAL(NSByteCountFormatter)
   NSString                      *result = nil;
   double                        bc = (double)byteCount;
   double                        count = 0;
-  NSString                      *outputFormat = @"";
   NSString                      *unitName = @"";
   NSByteCountFormatterUnits     allowed = internal->_allowedUnits;
+  double                        kilo = [self _kilo];
+  int                           digits = 0;
 
   if (internal->_adaptive)
     {
@@ -139,74 +153,75 @@ GS_PRIVATE_INTERNAL(NSByteCountFormatter)
     {
       count = bc / YB;
       unitName = @"YB";
+      digits = 2;
     }
   if (allowed & NSByteCountFormatterUseEB)
     {
       count = bc / EB;
       unitName = @"EB";
+      digits = 2;
     }
   if (allowed & NSByteCountFormatterUsePB)
     {
       count = bc / PB;
       unitName = @"PB";
+      digits = 2;
     }
   if (allowed & NSByteCountFormatterUseTB)
     {
       count = bc / TB;
       unitName = @"TB";
+      digits = 2;
     }
   if (allowed & NSByteCountFormatterUseGB)
     {
       count = bc / GB;
       unitName = @"GB";
+      digits = 2;
     }
   if (allowed & NSByteCountFormatterUseMB)
     {
       count = bc / MB;	    
       unitName = @"MB";
+      digits = 1;
     }
   if (allowed & NSByteCountFormatterUseKB)
     {
       count = bc / KB;
       unitName = @"KB";      
+      digits = 0;
     }
   if (allowed & NSByteCountFormatterUseBytes)
     {
       count = bc;
       unitName = @"bytes";
+      digits = 0;
     }
 
   if (internal->_allowsNonnumericFormatting && count == 0.0)
     {
-      outputFormat = [outputFormat stringByAppendingString: @"Zero"];
+      result = @"Zero";
     }
   else
     {
-      if (internal->_zeroPadsFractionDigits)
+      result = [NSString stringWithFormat: @"%.*f", digits, count];
+      if (digits > 0 && internal->_zeroPadsFractionDigits == NO)
 	{
-	  outputFormat = [outputFormat stringByAppendingString: @"%01.08f"];
-	}
-      else
-	{
-	  NSInteger whole = (NSInteger)(count / 1);
-	  double frac = (double)count - (double)whole;
-	  if (frac > 0.0)
+	  while ([result hasSuffix: @"0"])
 	    {
-	      whole += 1;
+	      result = [result substringToIndex: [result length] - 1];
 	    }
-	  count = (double)whole;
-	  outputFormat = [outputFormat stringByAppendingString: @"%01.0f"];
+	  if ([result hasSuffix: @"."])
+	    {
+	      result = [result substringToIndex: [result length] - 1];
+	    }
 	}
     }
   
   if (internal->_includesUnit)
     {
-      NSString *paddedUnit = [NSString stringWithFormat: @" %@",unitName];
-      outputFormat = [outputFormat stringByAppendingString: paddedUnit];
+      result = [result stringByAppendingFormat: @" %@", unitName];
     }
-
-  // Do the formatting...
-  result = [NSString stringWithFormat: outputFormat, count];
   
   return result;
 }

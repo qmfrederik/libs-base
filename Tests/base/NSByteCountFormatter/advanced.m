@@ -29,7 +29,8 @@ int main()
   result = [formatter stringFromByteCount: 0];
   PASS(result != nil && [result length] > 0, "Handle zero bytes");
 
-  // Test boundary values
+  // Test boundary values (binary units; the file style counts in thousands)
+  [formatter setCountStyle: NSByteCountFormatterCountStyleBinary];
   result = [formatter stringFromByteCount: 1023]; // Just under 1 KB
   PASS(result != nil && [result rangeOfString: @"1023"].location != NSNotFound ||
        [result rangeOfString: @"1,023"].location != NSNotFound, 
@@ -40,6 +41,7 @@ int main()
 
   result = [formatter stringFromByteCount: 1025]; // Just over 1 KB
   PASS(result != nil, "Format bytes just over 1 KB");
+  [formatter setCountStyle: NSByteCountFormatterCountStyleFile];
 
   // Test decimal vs binary differences
   [formatter setCountStyle: NSByteCountFormatterCountStyleDecimal];
