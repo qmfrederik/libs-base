@@ -102,5 +102,83 @@ int main()
 
   END_SET("rfc3986")
 
+  START_SET("rfc3986 reference resolution")
+
+  /* The examples of RFC 3986, section 5.4
+   */
+  struct {
+    NSString	*reference;
+    NSString	*target;
+  } example[] = {
+    { @"g:h", @"g:h" },
+    { @"g", @"http://a/b/c/g" },
+    { @"./g", @"http://a/b/c/g" },
+    { @"g/", @"http://a/b/c/g/" },
+    { @"/g", @"http://a/g" },
+    { @"//g", @"http://g" },
+    { @"?y", @"http://a/b/c/d;p?y" },
+    { @"g?y", @"http://a/b/c/g?y" },
+    { @"#s", @"http://a/b/c/d;p?q#s" },
+    { @"g#s", @"http://a/b/c/g#s" },
+    { @"g?y#s", @"http://a/b/c/g?y#s" },
+    { @";x", @"http://a/b/c/;x" },
+    { @"g;x", @"http://a/b/c/g;x" },
+    { @"g;x?y#s", @"http://a/b/c/g;x?y#s" },
+    { @"", @"http://a/b/c/d;p?q" },
+    { @".", @"http://a/b/c/" },
+    { @"./", @"http://a/b/c/" },
+    { @"..", @"http://a/b/" },
+    { @"../", @"http://a/b/" },
+    { @"../g", @"http://a/b/g" },
+    { @"../..", @"http://a/" },
+    { @"../../", @"http://a/" },
+    { @"../../g", @"http://a/g" },
+    { @"../../../g", @"http://a/g" },
+    { @"../../../../g", @"http://a/g" },
+    { @"/./g", @"http://a/g" },
+    { @"/../g", @"http://a/g" },
+    { @"g.", @"http://a/b/c/g." },
+    { @".g", @"http://a/b/c/.g" },
+    { @"g..", @"http://a/b/c/g.." },
+    { @"..g", @"http://a/b/c/..g" },
+    { @"./../g", @"http://a/b/g" },
+    { @"./g/.", @"http://a/b/c/g/" },
+    { @"g/./h", @"http://a/b/c/g/h" },
+    { @"g/../h", @"http://a/b/c/h" },
+    { @"g;x=1/./y", @"http://a/b/c/g;x=1/y" },
+    { @"g;x=1/../y", @"http://a/b/c/y" },
+    { @"g?y/./x", @"http://a/b/c/g?y/./x" },
+    { @"g?y/../x", @"http://a/b/c/g?y/../x" },
+    { @"g#s/./x", @"http://a/b/c/g#s/./x" },
+    { @"g#s/../x", @"http://a/b/c/g#s/../x" },
+    { @"http:g", @"http://a/b/c/g" }
+  };
+  NSURL		*base = [NSURL URLWithString: @"http://a/b/c/d;p?q"];
+  NSURL		*url;
+  unsigned	i;
+
+  for (i = 0; i < sizeof(example)/sizeof(*example); i++)
+    {
+      url = [NSURL URLWithString: example[i].reference relativeToURL: base];
+      PASS_EQUAL([url absoluteString], example[i].target,
+	"reference \"%s\" resolves", [example[i].reference UTF8String])
+    }
+
+  url = [NSURL URLWithString: @"g" relativeToURL: base];
+  PASS([url query] == nil && [url parameterString] == nil,
+    "a reference with a path does not take the query or parameters of the base")
+  url = [NSURL URLWithString: @"../g" relativeToURL: base];
+  PASS_EQUAL([url path], @"/b/g", "dot segments are removed from the path")
+  PASS_EQUAL([url relativePath], @"../g", "but not from the relative path")
+  url = [NSURL URLWithString: @"g"
+	       relativeToURL: [NSURL URLWithString: @"http://a/b#f"]];
+  PASS_EQUAL([url absoluteString], @"http://a/g",
+    "the fragment of the base is not inherited")
+  url = [NSURL URLWithString: @"http://h/a/../b" relativeToURL: base];
+  PASS_EQUAL([url absoluteString], @"http://h/a/../b",
+    "an absolute URL is left as it is")
+
+  END_SET("rfc3986 reference resolution")
+
   return 0;
 }

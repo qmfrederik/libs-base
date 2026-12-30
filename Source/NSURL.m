@@ -184,10 +184,31 @@ static NSLock	*clientsLock = nil;
 static char *buildURL(parsedURL *base, parsedURL *rel, BOOL standardize);
 static id clientForHandle(void *data, NSURLHandle *hdl);
 static char *findUp(char *str);
+static void removeDotSegments(char *path);
 static char *unescape(const char *from, char * to);
 
 static const char	*rfc3986ok = "!#$&'()*+,/:;=?@[]ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz 0123456789-_~.";
 static NSCharacterSet	*okCharSet = nil;
+
+/* Says whether the dot segments of a URL with a base have to be removed:
+ * those of a relative reference which is itself an absolute URL are kept.
+ * An inherited scheme is the very same string as that of the base.
+ */
+static BOOL resolves(parsedURL *base, parsedURL *rel)
+{
+  return (base != 0
+    && (rel->scheme == base->scheme || NO == rel->pathIsAbsolute));
+}
+
+/* An empty path means that of the base, unless the relative reference has
+ * parameters of its own (rather than those inherited from the base), in
+ * which case it has to be merged with the base path like any other.
+ */
+static BOOL usesBasePath(parsedURL *base, parsedURL *rel)
+{
+  return ((rel->path == 0 || rel->path[0] == 0)
+    && (rel->parameters == 0 || rel->parameters == base->parameters));
+}
 
 /**
  * Build an absolute URL as a C string
@@ -325,7 +346,7 @@ static char *buildURL(parsedURL *base, parsedURL *rel, BOOL standardize)
       memcpy(tmp, rpath, l);
       tmp += l;
     }
-  else if (rpath[0] == 0)
+  else if (usesBasePath(base, rel))
     {
       if (base->hasNoPath == NO)
 	{
@@ -443,6 +464,7 @@ static char *buildURL(parsedURL *base, parsedURL *rel, BOOL standardize)
 	  memcpy(tmp, "/", 2);
 	}
     }
+  tmp = ptr;	// Start of path
   ptr = &ptr[strlen(ptr)];
 
   if (rel->parameters != 0)
@@ -451,6 +473,14 @@ static char *buildURL(parsedURL *base, parsedURL *rel, BOOL standardize)
       l = strlen(rel->parameters);
       memcpy(ptr, rel->parameters, l);
       ptr += l;
+    }
+  if (resolves(base, rel) && NO == usesBasePath(base, rel))
+    {
+      /* The parameters are part of the last segment(s) of the path.
+       */
+      *ptr = '\0';
+      removeDotSegments(tmp);
+      ptr = tmp + strlen(tmp);
     }
   if (rel->query != 0)
     {
@@ -499,6 +529,53 @@ static char *findUp(char *str)
       str++;
     }
   return 0;
+}
+
+/**
+ * Remove the '.' and '..' segments of an absolute path, in place, as
+ * described in RFC 3986 section 5.2.4
+ */
+static void removeDotSegments(char *path)
+{
+  char	*from = path;		// Always at the '/' before a segment
+  char	*to = path;
+
+  if (*path != '/')
+    {
+      return;
+    }
+  while (*from != '\0')
+    {
+      if (from[1] == '.' && (from[2] == '/' || from[2] == '\0'))
+	{
+	  from += 2;
+	  if (*from == '\0')
+	    {
+	      *to++ = '/';
+	    }
+	}
+      else if (from[1] == '.' && from[2] == '.'
+	&& (from[3] == '/' || from[3] == '\0'))
+	{
+	  from += 3;
+	  while (to > path && *--to != '/')
+	    {
+	    }
+	  if (*from == '\0')
+	    {
+	      *to++ = '/';
+	    }
+	}
+      else
+	{
+	  do
+	    {
+	      *to++ = *from++;
+	    }
+	  while (*from != '\0' && *from != '/');
+	}
+    }
+  *to = '\0';
 }
 
 /*
@@ -908,6 +985,8 @@ static NSUInteger	urlAlign;
       BOOL	usesParameters = YES;
       BOOL	usesQueries = YES;
       BOOL	canBeGeneric = YES;
+      BOOL	hasParameters = NO;
+      BOOL	hasQuery = NO;
 
       size += sizeof(parsedURL) + urlAlign + 1;
       buf = _data = (parsedURL*)NSZoneMalloc(NSDefaultMallocZone(), size);
@@ -1269,10 +1348,6 @@ static NSUInteger	urlAlign;
 		      buf->fragment = ptr;
 		    }
 		}
-	      if (buf->fragment == 0 && base != 0)
-		{
-		  buf->fragment = base->fragment;
-		}
 	      if (legal(buf->fragment, filepath) == NO)
 		{
 		  [NSException raise: NSInvalidArgumentException
@@ -1292,15 +1367,12 @@ static NSUInteger	urlAlign;
 	      ptr = strchr(start, '?');
 	      if (ptr != 0)
 		{
+		  hasQuery = YES;
 		  *ptr++ = '\0';
 		  if (*ptr != 0)
 		    {
 		      buf->query = ptr;
 		    }
-		}
-	      if (buf->query == 0 && base != 0)
-		{
-		  buf->query = base->query;
 		}
 	      if (legal(buf->query, filepath) == NO)
 		{
@@ -1321,15 +1393,12 @@ static NSUInteger	urlAlign;
 	      ptr = strchr(start, ';');
 	      if (ptr != 0)
 		{
+		  hasParameters = YES;
 		  *ptr++ = '\0';
 		  if (*ptr != 0)
 		    {
 		      buf->parameters = ptr;
 		    }
-		}
-	      if (buf->parameters == 0 && base != 0)
-		{
-		  buf->parameters = base->parameters;
 		}
 	      if (legal(buf->parameters, filepath) == NO)
 		{
@@ -1339,6 +1408,22 @@ static NSUInteger	urlAlign;
 		    NSStringFromClass([self class]),
 		    NSStringFromSelector(_cmd),
 		    aUrlString, aBaseUrl];
+		}
+	    }
+
+	  /* Only a reference with an empty path takes the parameters and
+	   * query of its base (RFC 3986 section 5.2.2).
+	   */
+	  if (base != 0 && *start == '\0' && NO == buf->pathIsAbsolute
+	    && NO == hasParameters)
+	    {
+	      if (usesParameters == YES)
+		{
+		  buf->parameters = base->parameters;
+		}
+	      if (usesQueries == YES && NO == hasQuery)
+		{
+		  buf->query = base->query;
 		}
 	    }
 
@@ -1636,7 +1721,7 @@ static NSUInteger	urlAlign;
           memcpy(tmp, myData->path, l + 1);
 	}
     }
-  else if (0 == myData->path || 0 == *myData->path)
+  else if (usesBasePath(baseData, myData))
     {
       if (baseData->hasNoPath == NO)
 	{
@@ -1667,6 +1752,11 @@ static NSUInteger	urlAlign;
 	  l = strlen(myData->path);
           memcpy(tmp, myData->path, l + 1);
 	}
+    }
+
+  if (resolves(baseData, myData) && NO == usesBasePath(baseData, myData))
+    {
+      removeDotSegments(buf);
     }
 
   if (!withEscapes)
