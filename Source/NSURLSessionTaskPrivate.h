@@ -64,6 +64,12 @@
  */
 -(void)_transferFinishedWithCode: (CURLcode)code;
 
+/* Note that something was sent or received, which postpones the time out. */
+-(void)_noteActivity;
+/* Start and stop the timer for the request timeout, on the work thread. */
+-(void)_startIdleTimer;
+-(void)_stopIdleTimer;
+
 /* Explicitly enable data upload with an optional estimated size. Set to 0 if
  * not available.
  *

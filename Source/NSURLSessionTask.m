@@ -41,6 +41,7 @@
 #include "GSAtomic.h"
 
 @class NSProgress;
+@class NSTimer;
 @class NSURLSession;
 
 #define	GS_NSURLSessionTask_IVARS \
@@ -91,6 +92,13 @@
   /* Opaque value for storing task specific properties */ \
   NSInteger _properties; \
  \
+  /* The transfer times out if nothing is sent or received for _idleTimeout \
+   * seconds.  The timer is owned by the run loop of the work thread. \
+   */ \
+  NSTimer		*_idleTimer; \
+  NSTimeInterval	_idleTimeout; \
+  NSTimeInterval	_lastActivity; \
+ \
   /* Internal task data */ \
   NSMutableDictionary	*_taskData; \
   NSInteger 		_numberOfRedirects; \
@@ -124,6 +132,8 @@
 #import "Foundation/NSStream.h"
 #import "Foundation/NSInvocation.h"
 #import "Foundation/NSMethodSignature.h"
+#import "Foundation/NSDate.h"
+#import "Foundation/NSTimer.h"
 
 #import "GNUstepBase/NSDebug+GNUstepBase.h"  /* For NSDebugMLLog */
 #import "GNUstepBase/NSObject+GNUstepBase.h" /* For -[NSObject notImplemented] */
@@ -385,6 +395,10 @@ progress_callback(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
       return -1;
     }
 
+  if (ulnow > [task countOfBytesSent])
+    {
+      [task _noteActivity];
+    }
   [task _setCountOfBytesReceived: dlnow];
   [task _setCountOfBytesSent: ulnow];
   [task _setCountOfBytesExpectedToSend: ultotal];
@@ -418,6 +432,7 @@ header_callback(char *ptr, size_t size, size_t nitems, void *userdata)
   set = [NSCharacterSet whitespaceAndNewlineCharacterSet];
 
   [task _setHeaderCallbackCount: headerCallbackCount];
+  [task _noteActivity];
 
   if (nil == headerFields)
     {
@@ -855,6 +870,7 @@ write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
   taskData = [task _taskData];
   dataFragment = [[NSData alloc] initWithBytes: ptr length: (size * nmemb)];
   properties = [task _properties];
+  [task _noteActivity];
 
   if (properties & GSURLSessionStoresDataInMemory)
     {
@@ -1249,6 +1265,7 @@ write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
 
       /* Remove handle for reconfiguration */
       [internal->_session _removeHandle: internal->_easyHandle];
+      [self _noteActivity];
 
       /* Reset statistics */
       [self _setCountOfBytesReceived: 0];
@@ -1300,6 +1317,7 @@ write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
 - (void) _workContinueForResponseDisposition
 {
   [self _setAwaitingResponseDisposition: NO];
+  [self _noteActivity];
   /* Unpause to flush the buffered body, then deliver any completion that was
    * held while awaiting the delegate. */
   curl_easy_pause(internal->_easyHandle, CURLPAUSE_CONT);
@@ -1395,6 +1413,62 @@ write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
 - (void) _setHeaderCallbackCount: (NSInteger)count
 {
   internal->_headerCallbackCount = count;
+}
+
+- (void) _noteActivity
+{
+  internal->_lastActivity = [NSDate timeIntervalSinceReferenceDate];
+}
+
+- (void) _scheduleIdleTimer: (NSTimeInterval)delay
+{
+  internal->_idleTimer
+    = [NSTimer scheduledTimerWithTimeInterval: delay
+				       target: self
+				     selector: @selector(_idleTimerFired:)
+				     userInfo: nil
+				      repeats: NO];
+}
+
+- (void) _startIdleTimer
+{
+  [self _noteActivity];
+  if (internal->_idleTimeout > 0.0)
+    {
+      [self _scheduleIdleTimer: internal->_idleTimeout];
+    }
+}
+
+- (void) _stopIdleTimer
+{
+  [internal->_idleTimer invalidate];
+  internal->_idleTimer = nil;
+}
+
+- (void) _idleTimerFired: (NSTimer *)timer
+{
+  NSTimeInterval	remaining;
+
+  internal->_idleTimer = nil;
+
+  /* Time the delegate takes to answer us does not count. */
+  if ([self _awaitingResponseDisposition] || [self _redirectInProgress])
+    {
+      [self _noteActivity];
+    }
+  remaining = internal->_lastActivity + internal->_idleTimeout
+    - [NSDate timeIntervalSinceReferenceDate];
+  if (remaining > 0.0)
+    {
+      [self _scheduleIdleTimer: remaining];
+      return;
+    }
+  strncpy(internal->_curlErrorBuffer, "The request timed out.",
+    CURL_ERROR_SIZE - 1);
+  [internal->_session _finishTask: self
+			 withCode: [self _shouldStopTransfer]
+			   ? CURLE_ABORTED_BY_CALLBACK
+			   : CURLE_OPERATION_TIMEDOUT];
 }
 
 /* Creates a temporary file and opens a file handle for writing */
@@ -1959,11 +2033,16 @@ combineFragments(NSArray *fragments)
    */
   curl_easy_setopt(internal->_easyHandle, CURLOPT_FOLLOWLOCATION, 0L);
 
-  /* Set timeout in connect phase */
-  curl_easy_setopt(
-    internal->_easyHandle,
-    CURLOPT_CONNECTTIMEOUT,
-    (NSInteger)[request timeoutInterval]);
+  /* The timeout of a request limits how long it may be idle, which libcurl
+   * has no option for, so we use a timer (see -_idleTimerFired:).  A request
+   * which was not given one has the default of 60 seconds, and then the
+   * session configuration says what to use.
+   */
+  internal->_idleTimeout = [request timeoutInterval];
+  if (60.0 == internal->_idleTimeout)
+    {
+      internal->_idleTimeout = [configuration timeoutIntervalForRequest];
+    }
 
   /* Set overall timeout */
   curl_easy_setopt(

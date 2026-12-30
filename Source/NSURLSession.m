@@ -506,6 +506,7 @@ static NSURLSession * sharedSession = nil;
   CURLM		*multiHandle = internal->_multiHandle;
 
   code = curl_multi_add_handle(multiHandle, [task _easyHandle]);
+  [task _startIdleTimer];
 
   NSDebugMLLog(
     GS_NSURLSESSION_DEBUG_KEY,
@@ -561,6 +562,7 @@ static NSURLSession * sharedSession = nil;
    */
   RETAIN(self);
   RETAIN(task);
+  [task _stopIdleTimer];
   [internal->_tasks removeObject: task];
   [task _transferFinishedWithCode: code];
   RELEASE(task);
