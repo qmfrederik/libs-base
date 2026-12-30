@@ -161,6 +161,43 @@ debugWrite(id handle, int len, const unsigned char *ptr)
   free(hex);
 }
 
+static int
+portOf(NSURL *url, NSString *scheme)
+{
+  NSNumber	*port = [url port];
+
+  if (port != nil)
+    {
+      return [port intValue];
+    }
+  return [scheme isEqualToString: @"https"] ? 443 : 80;
+}
+
+/* Whether the header fields holding credentials may be sent on to the target
+ * of a redirect: the same host, scheme and port, or a change from http to
+ * https using the standard ports.
+ */
+static BOOL
+keepsCredentials(NSURL *from, NSURL *to)
+{
+  NSString	*fs = [[from scheme] lowercaseString];
+  NSString	*ts = [[to scheme] lowercaseString];
+  int		fp = portOf(from, fs);
+  int		tp = portOf(to, ts);
+
+  if ([from host] == nil || [to host] == nil
+    || [[from host] caseInsensitiveCompare: [to host]] != NSOrderedSame)
+    {
+      return NO;
+    }
+  if ([fs isEqualToString: ts])
+    {
+      return fp == tp;
+    }
+  return [fs isEqualToString: @"http"] && [ts isEqualToString: @"https"]
+    && fp == 80 && tp == 443;
+}
+
 @interface	GSSocketStreamPair : NSObject
 {
   NSInputStream		*ip;
@@ -1311,6 +1348,11 @@ typedef struct {
 
 		  r = AUTORELEASE([this->request mutableCopy]);
 		  [r setURL: url];
+		  if (NO == keepsCredentials([this->request URL], url))
+		    {
+		      [r setValue: nil forHTTPHeaderField: @"Authorization"];
+		      [r setValue: nil forHTTPHeaderField: @"Cookie"];
+		    }
 		  [this->client URLProtocol: self
 		     wasRedirectedToRequest: r
 			   redirectResponse: _response];
