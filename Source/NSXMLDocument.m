@@ -36,6 +36,37 @@ GS_PRIVATE_INTERNAL(NSXMLDocument)
 //#import <Foundation/NSXMLParser.h>
 #import "Foundation/NSError.h"
 
+/* What is collected while validating a document.
+ */
+typedef struct {
+  int			code;		// of the first error
+  NSMutableString	*message;
+} validityInfo;
+
+/* The message passed by libxml2 is a format string with arguments, but the
+ * formatted message is also available in its last error structure.
+ */
+static void
+validityError(void *data, const char *msg, ...)
+{
+  validityInfo	*info = (validityInfo*)data;
+  xmlError	*last = (xmlError*)xmlGetLastError();
+
+  if (last != NULL && last->message != NULL)
+    {
+      NSString	*s = [NSString stringWithUTF8String: last->message];
+
+      if (0 == info->code)
+	{
+	  info->code = last->code;
+	}
+      if (s != nil)
+	{
+	  [info->message appendString: s];
+	}
+    }
+}
+
 @implementation	NSXMLDocument
 
 + (Class) replacementClassForClass: (Class)cls
@@ -509,11 +540,35 @@ GS_PRIVATE_INTERNAL(NSXMLDocument)
 
 - (BOOL) validateAndReturnError: (NSError**)error
 {
-  xmlValidCtxtPtr ctxt = xmlNewValidCtxt();
-  // FIXME: Should use xmlValidityErrorFunc and userData
-  // to get the error
-  BOOL result = (BOOL)(xmlValidateDocument(ctxt, internal->node.doc));
+  xmlDocPtr		doc = internal->node.doc;
+  xmlValidCtxtPtr	ctxt;
+  validityInfo		info;
+  BOOL			result;
+
+  /* Without a DTD there is nothing which the document could violate, while
+   * libxml2 reports that as a failure.
+   */
+  if (doc->intSubset == NULL && doc->extSubset == NULL)
+    {
+      return YES;
+    }
+
+  info.code = 0;
+  info.message = [NSMutableString string];
+  ctxt = xmlNewValidCtxt();
+  ctxt->userData = &info;
+  ctxt->error = validityError;
+  result = xmlValidateDocument(ctxt, doc) ? YES : NO;
   xmlFreeValidCtxt(ctxt);
+
+  if (NO == result && error != NULL)
+    {
+      *error = [NSError errorWithDomain: @"NSXMLErrorDomain"
+				   code: info.code
+			       userInfo:
+	[NSDictionary dictionaryWithObject: info.message
+				    forKey: NSLocalizedDescriptionKey]];
+    }
   return result;
 }
 

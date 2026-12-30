@@ -126,5 +126,37 @@ int main()
 
   END_SET("NSXMLDocument")
 
+  START_SET("NSXMLDocument validation")
+#if !GS_USE_LIBXML
+  SKIP("library built without libxml2")
+#else
+  NSXMLDocument	*document;
+  NSError	*error;
+
+#define	PARSE(X) AUTORELEASE([[NSXMLDocument alloc] \
+  initWithXMLString: X options: 0 error: NULL])
+
+  document = PARSE(@"<!DOCTYPE a [<!ELEMENT a EMPTY>]><a/>");
+  error = nil;
+  PASS([document validateAndReturnError: &error] && error == nil,
+    "a document valid per its DTD is valid")
+
+  document = PARSE(@"<!DOCTYPE a [<!ELEMENT a EMPTY>]><a>text</a>");
+  error = nil;
+  PASS([document validateAndReturnError: &error] == NO,
+    "a document invalid per its DTD is not valid")
+  PASS_EQUAL([error domain], @"NSXMLErrorDomain", "and has an error")
+  PASS([error code] != 0
+    && [[error localizedDescription] rangeOfString: @"EMPTY"].length > 0,
+    "which says what is wrong")
+  PASS([document validateAndReturnError: NULL] == NO,
+    "an error need not be asked for")
+
+  error = nil;
+  PASS([PARSE(@"<a/>") validateAndReturnError: &error] && error == nil,
+    "a document without a DTD is valid")
+#endif
+  END_SET("NSXMLDocument validation")
+
   return 0;
 }
