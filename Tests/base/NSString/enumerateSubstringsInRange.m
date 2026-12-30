@@ -159,9 +159,70 @@ testStoppingEnumeration()
        "Enumeration should stop after 'Hello'.");
 }
 
+/* The blocks here stop after this many calls, so that a broken enumeration
+ * cannot run on without limit.
+ */
+#define	CALL_LIMIT	10
+
+void
+checkSequences(NSString *string, NSRange range, NSStringEnumerationOptions opts,
+  NSArray *expected, const char *what)
+{
+  NSMutableArray	*results = [NSMutableArray array];
+
+  opts |= NSStringEnumerationByComposedCharacterSequences;
+  PASS_RUNS(([string
+    enumerateSubstringsInRange: range
+		       options: opts
+		    usingBlock: ^(NSString *substring, NSRange substringRange,
+				 NSRange enclosingRange, BOOL *stop) {
+		      [results addObject: substring];
+		      *stop = ([results count] >= CALL_LIMIT);
+		    }]), "enumerating %s does not raise", what)
+  PASS_EQUAL(results, expected, "sequences of %s", what)
+}
+
+void
+testComposedCharacterSequences()
+{
+  unichar	u[] = { 'e', 0x0301, 'a', 0xd83d, 0xdc18, 'b' };
+  NSString	*s = [NSString stringWithCharacters: u length: 6];
+  NSString	*e = [s substringWithRange: NSMakeRange(0, 2)];
+  NSString	*elephant = [s substringWithRange: NSMakeRange(3, 2)];
+  NSMutableString	*m;
+  __block NSUInteger	count = 0;
+
+  checkSequences(@"", NSMakeRange(0, 0), 0, @[], "an empty string");
+  checkSequences(s, NSMakeRange(0, 6), 0, @[ e, @"a", elephant, @"b" ],
+    "a whole string");
+  checkSequences(s, NSMakeRange(2, 3), 0, @[ @"a", elephant ],
+    "part of a string");
+  checkSequences(s, NSMakeRange(2, 0), 0, @[], "an empty range");
+  checkSequences(s, NSMakeRange(0, 6), NSStringEnumerationReverse,
+    @[ @"b", elephant, @"a", e ], "a string in reverse");
+  checkSequences(s, NSMakeRange(2, 3), NSStringEnumerationReverse,
+    @[ elephant, @"a" ], "part of a string in reverse");
+
+  m = [NSMutableString stringWithString: @"abc"];
+  [m enumerateSubstringsInRange: NSMakeRange(0, 3)
+		       options: NSStringEnumerationByComposedCharacterSequences
+		    usingBlock: ^(NSString *substring, NSRange substringRange,
+				 NSRange enclosingRange, BOOL *stop) {
+		      [m replaceCharactersInRange: substringRange
+				       withString: @"xy"];
+		      *stop = (++count >= CALL_LIMIT);
+		    }];
+  PASS(count == 3 && [m isEqualToString: @"xyxyxy"],
+    "sequences may be replaced during enumeration")
+}
+
 int
 main(int argc, const char *argv[])
 {
+  START_SET("Enumerate substrings by composed character sequences");
+  testComposedCharacterSequences();
+  END_SET("Enumerate substrings by composed character sequences");
+
   START_SET("Enumerate substrings by lines");
 
   NSString	    *s1 = @"Line 1\nLine 2";

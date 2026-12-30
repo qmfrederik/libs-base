@@ -7262,15 +7262,26 @@ static NSFileManager *fm = nil;
       /* We could also use rangeOfComposedCharacterSequenceAtIndex:,
        * but then we would need different logic.
        */
-      while (NO == stop)
+      BOOL		reverse = (opts & NSStringEnumerationReverse) != 0;
+      NSUInteger	length = [self length];
+      NSUInteger	start = range.location;
+      NSUInteger	end;
+
+      GS_RANGE_CHECK(range, length);
+      end = NSMaxRange(range);
+      currentLocation = reverse ? end : start;
+
+      while (NO == stop
+	&& (reverse ? currentLocation > start : currentLocation < end))
         {
           NSRange	enclosingRange;
+	  NSUInteger	newLength;
 
           /* Since all characters are in a composed character sequence,
 	   * enclosingRange == substringRange
 	   */
-          enclosingRange
-	    = [self rangeOfComposedCharacterSequenceAtIndex: currentLocation];
+          enclosingRange = [self rangeOfComposedCharacterSequenceAtIndex:
+	    reverse ? currentLocation - 1 : currentLocation];
           CALL_BLOCK(block, 
             substringNotRequired
 	      ? nil
@@ -7278,7 +7289,21 @@ static NSFileManager *fm = nil;
             enclosingRange,
             enclosingRange,
             &stop);
-          currentLocation = enclosingRange.location + enclosingRange.length;
+
+	  /* The block may have replaced the sequence in a mutable string,
+	   * moving whatever follows it.
+	   */
+	  newLength = [self length];
+	  if (reverse)
+	    {
+	      currentLocation = MIN(enclosingRange.location, newLength);
+	    }
+	  else
+	    {
+	      currentLocation = NSMaxRange(enclosingRange) + newLength - length;
+	      end = MIN(end + newLength - length, newLength);
+	    }
+	  length = newLength;
         }
     } 
   else if (substringType == NSStringEnumerationByWords
