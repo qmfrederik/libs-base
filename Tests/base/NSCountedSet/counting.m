@@ -56,5 +56,22 @@ int main(void)
       "allObjects returns each distinct object once");
   END_SET("NSCountedSet initWithArray")
 
+  START_SET("NSCountedSet archiving")
+    NSCountedSet	*s = [NSCountedSet setWithObjects: @"a", @"a", @"b", nil];
+    NSCountedSet	*r;
+
+    r = [NSKeyedUnarchiver unarchiveObjectWithData:
+      [NSKeyedArchiver archivedDataWithRootObject: s]];
+    PASS([r count] == 2 && [r countForObject: @"a"] == 2
+      && [r countForObject: @"b"] == 1,
+      "keyed archiving keeps the counts");
+
+    r = [NSUnarchiver unarchiveObjectWithData:
+      [NSArchiver archivedDataWithRootObject: s]];
+    PASS([r count] == 2 && [r countForObject: @"a"] == 2
+      && [r countForObject: @"b"] == 1,
+      "non-keyed archiving keeps the counts");
+  END_SET("NSCountedSet archiving")
+
   return 0;
 }
