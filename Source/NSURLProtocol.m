@@ -2247,17 +2247,10 @@ typedef struct {
 
 - (void) startLoading
 {
-  NSURLResponse *r;
-  NSString      *mime = @"text/plain";
-  NSString      *encoding = @"US-ASCII";
-  NSData        *data;
-  NSString      *spec = [[this->request URL] resourceSpecifier];
-  NSRange       comma = [spec rangeOfString:@","];
-  NSEnumerator  *types;
-  NSString      *type;
-  BOOL          base64 = NO;
+  NSURLResponse *r = nil;
+  NSData        *data = [[this->request URL] _dataWithResponse: &r];
 
-  if (comma.location == NSNotFound)
+  if (nil == r)
     {
       NSDictionary      *ui;
       NSError           *error;
@@ -2271,6 +2264,39 @@ typedef struct {
                               userInfo: ui];
       [this->client URLProtocol: self didFailWithError: error];
       return;
+    }
+
+  [this->client URLProtocol: self
+         didReceiveResponse: r 
+	 cacheStoragePolicy: NSURLRequestUseProtocolCachePolicy];
+  [this->client URLProtocol: self didLoadData: data];
+  [this->client URLProtocolDidFinishLoading: self];
+}
+
+- (void) stopLoading
+{
+  return;
+}
+
+@end
+
+@implementation	NSURL (DataURL)
+
+- (NSData*) _dataWithResponse: (NSURLResponse**)response
+{
+  NSString      *mime = @"text/plain";
+  NSString      *encoding = @"US-ASCII";
+  NSData        *data;
+  NSString      *spec = [self resourceSpecifier];
+  NSRange       comma = [spec rangeOfString:@","];
+  NSEnumerator  *types;
+  NSString      *type;
+  BOOL          base64 = NO;
+
+  *response = nil;
+  if (comma.location == NSNotFound)
+    {
+      return nil;
     }
   types = [[[spec substringToIndex: comma.location]
     componentsSeparatedByString: @";"] objectEnumerator];
@@ -2300,22 +2326,11 @@ typedef struct {
       data = [[spec stringByReplacingPercentEscapesUsingEncoding:
         NSUTF8StringEncoding] dataUsingEncoding: NSUTF8StringEncoding];
     }
-  r = [[NSURLResponse alloc] initWithURL: [this->request URL]
+  *response = AUTORELEASE([[NSURLResponse alloc] initWithURL: self
     MIMEType: mime
     expectedContentLength: [data length]
-    textEncodingName: encoding];
-
-  [this->client URLProtocol: self
-         didReceiveResponse: r 
-	 cacheStoragePolicy: NSURLRequestUseProtocolCachePolicy];
-  [this->client URLProtocol: self didLoadData: data];
-  [this->client URLProtocolDidFinishLoading: self];
-  RELEASE(r);
-}
-
-- (void) stopLoading
-{
-  return;
+    textEncodingName: encoding]);
+  return data;
 }
 
 @end

@@ -59,6 +59,13 @@
 - (NSString*) _requestPath: (BOOL)withoutQuery;
 @end
 
+@interface	NSURL (DataURL)
+/* Decodes a data: URL, returning its data and a response describing it, or
+ * nil if the URL has no data.
+ */
+- (NSData*) _dataWithResponse: (NSURLResponse**)response;
+@end
+
 @interface	NSURLRequest (Private)
 - (BOOL) _debug;
 - (id<GSLogDelegate>) _debugLogDelegate;

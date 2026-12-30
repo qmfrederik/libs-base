@@ -130,6 +130,8 @@
 #import "Foundation/NSStream.h"
 #import "Foundation/NSThread.h"
 #import "Foundation/NSTimer.h"
+#import "Foundation/NSURL.h"
+#import "Foundation/NSURLRequest.h"
 #import "Foundation/NSUserDefaults.h"
 #import "Foundation/NSBundle.h"
 #import "Foundation/NSData.h"
@@ -504,6 +506,13 @@ static NSURLSession * sharedSession = nil;
 {
   CURLMcode	code;
   CURLM		*multiHandle = internal->_multiHandle;
+
+  if ([[[[[task currentRequest] URL] scheme] lowercaseString]
+    isEqualToString: @"data"])
+    {
+      [task _loadDataURL];
+      return;
+    }
 
   code = curl_multi_add_handle(multiHandle, [task _easyHandle]);
 

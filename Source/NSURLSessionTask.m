@@ -179,6 +179,7 @@ static NSString *taskTemporaryFileLocationKey = @"tempFileLocation";
 static NSString *taskTemporaryFileHandleKey = @"tempFileHandle";
 static NSString *taskInputStreamKey = @"inputStream";
 static NSString *taskUploadData = @"uploadData";
+static NSString *taskDataURLKey = @"dataURLContent";
 
 /* Translate WinSock2 Error Codes */
 #ifdef _WIN32
@@ -721,37 +722,10 @@ header_callback(char *ptr, size_t size, size_t nitems, void *userdata)
        *
        * FIXME: Enforce this and implement a custom redirect system
        */
-      if ([task _properties] & GSURLSessionUpdatesDelegate
-	&& [task isKindOfClass: dataTaskClass]
-	&& ([delegate respondsToSelector: didReceiveResponseNoHandlerSel]
-	  || respondsToDeprecated(delegate, didReceiveResponseSel)))
+      if ([task _askDelegateForDisposition: response])
         {
-          NSInvocation	*inv;
-
-          /* Pause until the delegate answers.  libcurl may report the
-           * buffered response as complete before that happens, so hold that
-           * completion back (see -_checkForCompletion) until we know the
-           * disposition. */
-          [task _setAwaitingResponseDisposition: YES];
+          /* Pause until the delegate answers. */
           curl_easy_pause(handle, CURLPAUSE_ALL);
-
-          if ([delegate respondsToSelector: didReceiveResponseNoHandlerSel])
-            {
-              inv = GSURLSessionInvocation(delegate,
-		didReceiveResponseNoHandlerSel);
-              [inv setArgument: &session atIndex: 2];
-              [inv setArgument: &task atIndex: 3];
-              [inv setArgument: &response atIndex: 4];
-            }
-          else
-            {
-              /* The delegate only has the deprecated method, which answers
-               * through a block.  Ask the task to send it. */
-              inv = GSURLSessionInvocation(task,
-		@selector(_askDelegateAboutResponse:));
-              [inv setArgument: &response atIndex: 2];
-            }
-          [session _enqueueDelegateInvocation: inv];
         }
     }
 
@@ -1300,6 +1274,11 @@ write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
 - (void) _workContinueForResponseDisposition
 {
   [self _setAwaitingResponseDisposition: NO];
+  if (nil != [internal->_taskData objectForKey: taskDataURLKey])
+    {
+      [self _deliverDataURL];
+      return;
+    }
   /* Unpause to flush the buffered body, then deliver any completion that was
    * held while awaiting the delegate. */
   curl_easy_pause(internal->_easyHandle, CURLPAUSE_CONT);
@@ -1395,6 +1374,100 @@ write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
 - (void) _setHeaderCallbackCount: (NSInteger)count
 {
   internal->_headerCallbackCount = count;
+}
+
+/* If the delegate wants to decide what to do with the response, ask it and
+ * return YES: the body must then be held back until it answers.
+ */
+- (BOOL) _askDelegateForDisposition: (NSURLResponse *)response
+{
+  NSURLSession		*session = internal->_session;
+  NSURLSessionTask	*task = self;
+  id			delegate = [self delegate];
+  NSInvocation		*inv;
+
+  if (!(internal->_properties & GSURLSessionUpdatesDelegate)
+    || ![self isKindOfClass: dataTaskClass]
+    || (![delegate respondsToSelector: didReceiveResponseNoHandlerSel]
+      && !respondsToDeprecated(delegate, didReceiveResponseSel)))
+    {
+      return NO;
+    }
+
+  /* libcurl may report the buffered response as complete before the delegate
+   * answers, so hold that completion back (see -_checkForCompletion) until we
+   * know the disposition.
+   */
+  [self _setAwaitingResponseDisposition: YES];
+
+  if ([delegate respondsToSelector: didReceiveResponseNoHandlerSel])
+    {
+      inv = GSURLSessionInvocation(delegate, didReceiveResponseNoHandlerSel);
+      [inv setArgument: &session atIndex: 2];
+      [inv setArgument: &task atIndex: 3];
+      [inv setArgument: &response atIndex: 4];
+    }
+  else
+    {
+      /* The delegate only has the deprecated method, which answers
+       * through a block.  Ask the task to send it. */
+      inv = GSURLSessionInvocation(task, @selector(_askDelegateAboutResponse:));
+      [inv setArgument: &response atIndex: 2];
+    }
+  [session _enqueueDelegateInvocation: inv];
+  return YES;
+}
+
+/* libcurl does not load data: URLs, so we do that ourselves. */
+- (void) _loadDataURL
+{
+  NSURLResponse	*response = nil;
+  NSData	*data;
+
+  if ([self _shouldStopTransfer])
+    {
+      [internal->_session _finishTask: self
+			     withCode: CURLE_ABORTED_BY_CALLBACK];
+      return;
+    }
+  data = [[internal->_currentRequest URL] _dataWithResponse: &response];
+  if (nil == data)
+    {
+      [internal->_session _finishTask: self withCode: CURLE_URL_MALFORMAT];
+      return;
+    }
+  [self _setResponse: response];
+  [internal->_taskData setObject: data forKey: taskDataURLKey];
+  if ([self _askDelegateForDisposition: response])
+    {
+      /* Completion is held until the delegate answers. */
+      internal->_heldCompletionCode = CURLE_OK;
+    }
+  else
+    {
+      [self _deliverDataURL];
+    }
+}
+
+- (void) _deliverDataURL
+{
+  NSData	*data;
+
+  data = AUTORELEASE(RETAIN(
+    [internal->_taskData objectForKey: taskDataURLKey]));
+  [internal->_taskData removeObjectForKey: taskDataURLKey];
+  if (NO == [self _shouldStopTransfer])
+    {
+      [self _setCountOfBytesReceived: [data length]];
+      [self _setCountOfBytesExpectedToReceive: [data length]];
+      /* A download needs its file even if there is nothing to put in it. */
+      if ([data length] > 0
+	|| (internal->_properties & GSURLSessionWritesDataToFile))
+	{
+	  write_callback((char *)[data bytes], 1, [data length], self);
+	}
+    }
+  [internal->_session _finishTask: self withCode: CURLE_OK];
 }
 
 /* Creates a temporary file and opens a file handle for writing */

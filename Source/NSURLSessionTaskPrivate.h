@@ -64,6 +64,15 @@
  */
 -(void)_transferFinishedWithCode: (CURLcode)code;
 
+/* Load a data: URL, which needs no transfer, on the work thread. */
+-(void)_loadDataURL;
+-(void)_deliverDataURL;
+
+/* Ask the delegate, if it wants, what to do with the response.  Returns YES
+ * if it was asked.
+ */
+-(BOOL)_askDelegateForDisposition: (NSURLResponse *)response;
+
 /* Explicitly enable data upload with an optional estimated size. Set to 0 if
  * not available.
  *
