@@ -342,15 +342,103 @@ exitedThread(void *lastErrorPtr)
 
 /* A convenience method to return an NSError object.
  * If the _lastError message is set, this creates an NSError using
- * that message in the NSCocoaErrorDomain, otherwise it used the
- * most recent system error and the Posix error domain.
+ * that message in the NSCocoaErrorDomain, otherwise it creates an
+ * NSCocoaErrorDomain error matching the most recent system error.
+ * The reading flag says whether the failed operation was only reading
+ * the filesystem, as that determines the error code.
  * The userInfo is set to contain NSLocalizedDescriptionKey for the
  * message text, 'Path' if only the fromPath argument is specified,
  * and 'FromPath' and 'ToPath' if both path argument are specified.
  */
-- (NSError*) _errorFrom: (NSString*)fromPath to: (NSString*)toPath;
+- (NSError*) _errorFrom: (NSString*)fromPath
+                     to: (NSString*)toPath
+                reading: (BOOL)reading;
 				   
 @end /* NSFileManager (PrivateMethods) */
+
+/* Returns the Cocoa error code matching a system error which occurred while
+ * reading (or, if reading is NO, changing) the filesystem.
+ */
+static NSInteger
+cocoaErrorCode(NSError *systemError, BOOL reading)
+{
+  switch ([systemError code])
+    {
+#if	defined(_WIN32)
+      case ERROR_FILE_NOT_FOUND:
+      case ERROR_PATH_NOT_FOUND:
+	return reading ? NSFileReadNoSuchFileError : NSFileNoSuchFileError;
+      case ERROR_ACCESS_DENIED:
+	return reading
+	  ? NSFileReadNoPermissionError : NSFileWriteNoPermissionError;
+      case ERROR_ALREADY_EXISTS:
+      case ERROR_FILE_EXISTS:
+	return NSFileWriteFileExistsError;
+      case ERROR_WRITE_PROTECT:
+	return NSFileWriteVolumeReadOnlyError;
+      case ERROR_DISK_FULL:
+      case ERROR_HANDLE_DISK_FULL:
+	return NSFileWriteOutOfSpaceError;
+      case ERROR_INVALID_NAME:
+      case ERROR_FILENAME_EXCED_RANGE:
+	return reading
+	  ? NSFileReadInvalidFileNameError : NSFileWriteInvalidFileNameError;
+#else
+      case ENOENT:
+	return reading ? NSFileReadNoSuchFileError : NSFileNoSuchFileError;
+      case EACCES:
+      case EPERM:
+	return reading
+	  ? NSFileReadNoPermissionError : NSFileWriteNoPermissionError;
+      case EEXIST:
+	return NSFileWriteFileExistsError;
+      case EROFS:
+	return NSFileWriteVolumeReadOnlyError;
+      case ENOSPC:
+#ifdef	EDQUOT
+      case EDQUOT:
+#endif
+	return NSFileWriteOutOfSpaceError;
+      case ENAMETOOLONG:
+	return reading
+	  ? NSFileReadInvalidFileNameError : NSFileWriteInvalidFileNameError;
+#endif
+      default:
+	return reading ? NSFileReadUnknownError : NSFileWriteUnknownError;
+    }
+}
+
+/* Creates the Cocoa error for a failed system call, with the paths involved
+ * and the system error (which may be nil) in its userInfo.
+ */
+static NSError *
+errorFromSystem(NSError *systemError, NSString *fromPath, NSString *toPath,
+  BOOL reading)
+{
+  NSMutableDictionary	*info = [NSMutableDictionary dictionaryWithCapacity: 4];
+  NSString		*message = [systemError localizedDescription];
+
+  if (fromPath && toPath)
+    {
+      [info setObject: fromPath forKey: @"FromPath"];
+      [info setObject: toPath forKey: @"ToPath"];
+    }
+  else if (fromPath)
+    {
+      [info setObject: fromPath forKey: NSFilePathErrorKey];
+    }
+  if (message != nil)
+    {
+      [info setObject: message forKey: NSLocalizedDescriptionKey];
+    }
+  if (systemError != nil)
+    {
+      [info setObject: systemError forKey: NSUnderlyingErrorKey];
+    }
+  return [NSError errorWithDomain: NSCocoaErrorDomain
+			     code: cocoaErrorCode(systemError, reading)
+			 userInfo: info];
+}
 
 /**
  *  This is the main class for platform-independent management of the local
@@ -768,7 +856,7 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
 {
   BOOL success = [self changeFileAttributes: attributes atPath: path];
   if (!success && error != NULL)
-    *error = [NSError _last];
+    *error = errorFromSystem([NSError _last], path, nil, NO);
   return success;
 }
 
@@ -938,7 +1026,7 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
     {
       if (nil == result)
 	{
-	  *error = [self _errorFrom: path to: nil];
+	  *error = [self _errorFrom: path to: nil reading: YES];
 	}
     }
 
@@ -1069,7 +1157,14 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
     {
       if (nil == result)
 	{
-	  *error = [self _errorFrom: path to: nil];
+	  BOOL	isDir;
+
+	  if ([self fileExistsAtPath: path isDirectory: &isDir] && NO == isDir)
+	    {
+	      [self _setLastError: @"Could not list - not a directory"
+			     code: NSFileReadUnknownError];
+	    }
+	  *error = [self _errorFrom: path to: nil reading: YES];
 	}
     }
 
@@ -1114,9 +1209,9 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
   else
     {
       BOOL isDir;
+      NSString  *parent = [path stringByDeletingLastPathComponent];
 
-      if ([self fileExistsAtPath: [path stringByDeletingLastPathComponent]
-	isDirectory: &isDir] && isDir)
+      if ([self fileExistsAtPath: parent isDirectory: &isDir] && isDir)
         {
           result = [self createDirectoryAtPath: path
                                     attributes: attributes];
@@ -1124,7 +1219,10 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
       else
         {
           result = NO;
-          [self _setLastError: @"Could not create directory - intermediate path did not exist or was not a directory"];
+          [self _setLastError: @"Could not create directory - "
+            @"intermediate path did not exist or was not a directory"
+            code: ([self fileExistsAtPath: parent]
+              ? NSFileWriteUnknownError : NSFileNoSuchFileError)];
         }
     }  
 
@@ -1132,7 +1230,7 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
     {
       if (NO == result)
 	{
-	  *error = [self _errorFrom: path to: nil];
+	  *error = [self _errorFrom: path to: nil reading: NO];
 	}
     }
 
@@ -1190,7 +1288,7 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
           e = [NSString stringWithFormat:
             @"path %@ exists ... cannot create", path];
         }
-      [self _setLastError: e];
+      [self _setLastError: e code: NSFileWriteFileExistsError];
       return NO;
     }
   else
@@ -1230,12 +1328,17 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
 #endif
       if (NO == isDir)
         {
+          NSError	*last = [NSError _last];
           NSString	*e;
 
           e = [NSString stringWithFormat:
             @"Could not create '%@' - '%@'",
-            path, [NSError _last]];
-          [self _setLastError: e];
+            path, last];
+          [self _setLastError: e code: cocoaErrorCode(last, NO)];
+          if (last != nil)
+            {
+              [[self _lastError] _setObject: last forKey: NSUnderlyingErrorKey];
+            }
           return NO;
         }
     }
@@ -1533,7 +1636,7 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
     {
       if (NO == result)
 	{
-	  *error = [self _errorFrom: src to: dst];
+	  *error = [self _errorFrom: src to: dst reading: NO];
 	}
     }
 
@@ -1577,6 +1680,8 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
 
   if ([self fileExistsAtPath: destination] == YES)
     {
+      [self _setLastError: @"Could not move - destination already exists"
+		     code: NSFileWriteFileExistsError];
       return NO;
     }
   fileExists = [self fileExistsAtPath: source isDirectory: &sourceIsDir];
@@ -1656,7 +1761,7 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
     {
       if (NO == result)
 	{
-	  *error = [self _errorFrom: src to: dst];
+	  *error = [self _errorFrom: src to: dst reading: NO];
 	}
     }
 
@@ -1907,7 +2012,7 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
     {
       if (NO == result)
 	{
-	  *error = [self _errorFrom: path to: nil];
+	  *error = [self _errorFrom: path to: nil reading: NO];
 	}
     }
 
@@ -1934,7 +2039,7 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
     {
       if (NO == result)
 	{
-	  *error = [self _errorFrom: path to: destPath];
+	  *error = [self _errorFrom: path to: destPath reading: NO];
 	}
     }
 
@@ -2395,7 +2500,7 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
     {
       if (nil == d)
 	{
-	  *error = [self _errorFrom: path to: nil];
+	  *error = [self _errorFrom: path to: nil reading: YES];
 	}
     }
   
@@ -2425,7 +2530,7 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
     {
       if (error != NULL)
 	{
-	  *error = [NSError _last];
+	  *error = errorFromSystem([NSError _last], path, nil, YES);
 	}
       return nil;
     }
@@ -2437,7 +2542,7 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
     {
       if (error != NULL)
 	{
-	  *error = [NSError _last];
+	  *error = errorFromSystem([NSError _last], path, nil, YES);
 	}
       return nil;
     }
@@ -2483,7 +2588,7 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
     {
       if (error != NULL)
 	{
-	  *error = [NSError _last];
+	  *error = errorFromSystem([NSError _last], path, nil, YES);
 	}
       NSDebugMLLog(@"NSFileManager", @"stat failed for '%s' ... %@",
         lpath, [NSError _last]);
@@ -2494,7 +2599,7 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
     {
       if (error != NULL)
 	{
-	  *error = [NSError _last];
+	  *error = errorFromSystem([NSError _last], path, nil, YES);
 	}
       NSDebugMLLog(@"NSFileManager", @"statvfs failed for '%s' ... %@",
         lpath, [NSError _last]);
@@ -2506,7 +2611,7 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
     {
       if (error != NULL)
 	{
-	  *error = [NSError _last];
+	  *error = errorFromSystem([NSError _last], path, nil, YES);
 	}
       NSDebugMLLog(@"NSFileManager", @"statfs failed for '%s' ... %@",
         lpath, [NSError _last]);
@@ -3414,6 +3519,10 @@ static inline void gsedRelease(GSEnumeratedDirectory X)
   if (sourceFd < 0)
 #endif
     {
+      NSError	*last = [NSError _last];
+
+      [self _setLastError: @"cannot open file for reading"
+		     code: cocoaErrorCode(last, YES)];
       return [self _proceedAccordingToHandler: handler
 				     forError: @"cannot open file for reading"
 				       inPath: source
@@ -3841,7 +3950,9 @@ static inline void gsedRelease(GSEnumeratedDirectory X)
   [self _setLastError: msg code: 0];
 }
 
-- (NSError*) _errorFrom: (NSString *)fromPath to: (NSString *)toPath
+- (NSError*) _errorFrom: (NSString *)fromPath
+                     to: (NSString *)toPath
+                reading: (BOOL)reading
 {
   NSError       *error = [self _lastError];
 
@@ -3865,42 +3976,16 @@ static inline void gsedRelease(GSEnumeratedDirectory X)
 	{
 	  [m setObject: fromPath forKey: NSFilePathErrorKey];
 	}
+      if ([error code] == 0)
+	{
+	  error = [NSError errorWithDomain: [error domain]
+	    code: (reading ? NSFileReadUnknownError : NSFileWriteUnknownError)
+	    userInfo: m];
+	}
     }
   else
     {
-      NSDictionary  *errorInfo;
-      NSString      *message;
-      NSString      *domain;
-      NSInteger     code;
-
-      error = [NSError _last];
-      message = [error localizedDescription];
-      domain = [error domain];
-      code = [error code];
-      if (fromPath && toPath)
-	{
-	  errorInfo = [NSDictionary dictionaryWithObjectsAndKeys:
-	    fromPath, @"FromPath",
-	    toPath, @"ToPath",
-	    message, NSLocalizedDescriptionKey,
-	    nil];
-	}
-      else if (fromPath)
-	{
-	  errorInfo = [NSDictionary dictionaryWithObjectsAndKeys:
-	    fromPath, NSFilePathErrorKey,
-	    message, NSLocalizedDescriptionKey,
-	    nil];      
-	}
-      else
-	{
-	  errorInfo = [NSDictionary dictionaryWithObjectsAndKeys:
-	    message, NSLocalizedDescriptionKey,
-	    nil];      
-	}
-      error = [NSError errorWithDomain: domain
-				  code: code
-			      userInfo: errorInfo];
+      error = errorFromSystem([NSError _last], fromPath, toPath, reading);
     }
 
   return error;
