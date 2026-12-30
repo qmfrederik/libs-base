@@ -163,6 +163,7 @@ extern void     GSPropertyListMake(id,NSDictionary*,BOOL,BOOL,unsigned,id*);
 - (NSPredicate *) parseNot;
 - (NSPredicate *) parseOr;
 - (NSPredicate *) parseComparison;
+- (SEL) scanComparisonSelector;
 - (NSExpression *) parseExpression;
 - (NSExpression *) parseFunctionalExpression;
 - (NSExpression *) parsePowerExpression;
@@ -4783,6 +4784,35 @@ do { \
   return l;
 }
 
+/* A selector with one argument, such as "isKindOfClass:", or zero if there
+ * is none here.
+ */
+- (SEL) scanComparisonSelector
+{
+  NSUInteger		start = [self scanLocation];
+  NSString		*string = [self string];
+  NSString		*name;
+  NSMutableCharacterSet	*set;
+  NSUInteger		location;
+
+  set = AUTORELEASE([[NSCharacterSet alphanumericCharacterSet] mutableCopy]);
+  [set addCharactersInString: @"_"];
+  if ([self scanCharactersFromSet: set intoString: &name])
+    {
+      location = [self scanLocation];
+      if (location < [string length]
+	&& [string characterAtIndex: location] == ':'
+	&& NO == [[NSCharacterSet decimalDigitCharacterSet]
+	  characterIsMember: [name characterAtIndex: 0]])
+	{
+	  [self setScanLocation: location + 1];
+	  return NSSelectorFromString([name stringByAppendingString: @":"]);
+	}
+    }
+  [self setScanLocation: start];
+  return (SEL)0;
+}
+
 - (NSPredicate *) parseComparison
 { 
   // there must always be a comparison
@@ -4901,9 +4931,24 @@ do { \
     }
   else
     {
-      [NSException raise: NSInvalidArgumentException 
-                   format: @"Invalid comparison predicate: %@", 
-		   [[self string] substringFromIndex: [self scanLocation]]];
+      SEL	selector = (SEL)0;
+
+      /* Any other selector taking one argument may be used as a comparison.
+       */
+      if (modifier == NSDirectPredicateModifier)
+	{
+	  selector = [self scanComparisonSelector];
+	}
+      if (selector == (SEL)0)
+	{
+	  [NSException raise: NSInvalidArgumentException
+		      format: @"Invalid comparison predicate: %@",
+	    [[self string] substringFromIndex: [self scanLocation]]];
+	}
+      right = [self parseExpression];
+      return [NSComparisonPredicate predicateWithLeftExpression: left
+					       rightExpression: right
+						customSelector: selector];
     }
  
   if ([self scanString: @"[cd]" intoString: NULL])

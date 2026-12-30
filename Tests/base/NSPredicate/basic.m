@@ -379,6 +379,24 @@ int main()
   PASS_EQUAL([a description], @"(yes)",
     "predicate created with format can filter an array")
 
+  p = [NSPredicate predicateWithFormat: @"self isKindOfClass: %@",
+    [NSString class]];
+  PASS([p isKindOfClass: [NSComparisonPredicate class]]
+    && [(NSComparisonPredicate*)p predicateOperatorType]
+      == NSCustomSelectorPredicateOperatorType
+    && sel_isEqual([(NSComparisonPredicate*)p customSelector],
+      @selector(isKindOfClass:)),
+    "a selector in a format makes a custom selector predicate")
+  PASS([p evaluateWithObject: @"text"]
+    && NO == [p evaluateWithObject: [NSNumber numberWithInt: 1]],
+    "a custom selector from a format is sent to the evaluated object")
+  PASS_EXCEPTION([NSPredicate predicateWithFormat: @"ANY self isKindOfClass: 1"],
+    NSInvalidArgumentException,
+    "a custom selector with a modifier is rejected")
+  PASS_EXCEPTION([NSPredicate predicateWithFormat: @"self isKindOfClass 1"],
+    NSInvalidArgumentException,
+    "an unknown operator without a colon is rejected")
+
   testArray();
   testExpressions();
   
