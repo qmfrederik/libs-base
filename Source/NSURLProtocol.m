@@ -55,33 +55,131 @@
              masking: (NSMutableData**)masked;
 @end
 
-/* Define to 1 for experimental (net yet working) compression support
- */
-#ifdef	USE_ZLIB
-# undef	USE_ZLIB
-#endif
-#define	USE_ZLIB	0
-
-
 #if	USE_ZLIB
-#if	defined(HAVE_ZLIB_H)
 #include	<zlib.h>
+#endif
 
-static void*
-zalloc(void *opaque, unsigned nitems, unsigned size)
+@implementation	GSHTTPContentDecoder
+
++ (instancetype) decoderForContentEncoding: (NSString*)encoding
 {
-  return calloc(nitems, size);
+#if	USE_ZLIB
+  GSHTTPContentDecoder	*decoder;
+  BOOL			isDeflate;
+
+  encoding = [[encoding stringByTrimmingSpaces] lowercaseString];
+  isDeflate = [encoding isEqualToString: @"deflate"];
+  if (isDeflate
+    || [encoding isEqualToString: @"gzip"]
+    || [encoding isEqualToString: @"x-gzip"])
+    {
+      decoder = AUTORELEASE([self new]);
+      decoder->_deflate = isDeflate;
+      return decoder;
+    }
+#endif
+  return nil;
 }
-static void
-zfree(void *opaque, void *mem)
+
+- (void) dealloc
 {
-  free(mem);
+#if	USE_ZLIB
+  if (_stream != NULL)
+    {
+      inflateEnd((z_stream*)_stream);
+      free(_stream);
+    }
+#endif
+  DESTROY(_pending);
+  DEALLOC
 }
+
+- (NSData*) decode: (NSData*)data
+{
+#if	USE_ZLIB
+  NSMutableData	*result = [NSMutableData data];
+  unsigned char	buffer[16384];
+  z_stream	*z;
+  int		status;
+
+  if (NULL == _stream)
+    {
+      const unsigned char	*bytes;
+      int			windowBits = 15 + 32;	// gzip or zlib
+
+      /* Wait until we have enough of the body to see how it starts.
+       */
+      if (_pending != nil)
+	{
+	  [_pending appendData: data];
+	  data = _pending;
+	}
+      if ([data length] < 2)
+	{
+	  if (nil == _pending)
+	    {
+	      _pending = [data mutableCopy];
+	    }
+	  return result;
+	}
+      bytes = [data bytes];
+      /* The 'deflate' encoding is the zlib format, but some servers send
+       * a raw deflate stream.
+       */
+      if (_deflate
+	&& ((bytes[0] & 0x0f) != 8 || (bytes[0] * 256 + bytes[1]) % 31 != 0))
+	{
+	  windowBits = -15;
+	}
+      z = calloc(1, sizeof(z_stream));
+      if (NULL == z || inflateInit2(z, windowBits) != Z_OK)
+	{
+	  free(z);
+	  return nil;
+	}
+      _stream = z;
+      IF_NO_ARC([[_pending retain] autorelease];)
+      DESTROY(_pending);
+    }
+
+  z = _stream;
+  z->next_in = (unsigned char*)[data bytes];
+  z->avail_in = [data length];
+  do
+    {
+      if (_ended)
+	{
+	  /* Another gzip member may follow; anything else is ignored.
+	   */
+	  if (0 == z->avail_in || *z->next_in != 0x1f
+	    || inflateReset(z) != Z_OK)
+	    {
+	      break;
+	    }
+	  _ended = NO;
+	}
+      z->next_out = buffer;
+      z->avail_out = sizeof(buffer);
+      status = inflate(z, Z_NO_FLUSH);
+      if (status != Z_OK && status != Z_STREAM_END && status != Z_BUF_ERROR)
+	{
+	  return nil;
+	}
+      [result appendBytes: buffer length: sizeof(buffer) - z->avail_out];
+      if (Z_STREAM_END == status)
+	{
+	  _ended = YES;
+	}
+    }
+  while (z->avail_in > 0 || 0 == z->avail_out);
+
+  return result;
 #else
-# undef	USE_ZLIB
-# define	USE_ZLIB	0
+  return data;
 #endif
-#endif
+}
+
+@end
 
 
 @interface	NSURLProtocol (Debug)
@@ -382,6 +480,7 @@ static NSLock		*pairLock = nil;
   NSURLCredential		*_credential;
   NSHTTPURLResponse		*_response;
   id<GSLogDelegate>             _logDelegate;
+  GSHTTPContentDecoder		*_decoder;	// For a compressed body
 }
 @end
 
@@ -444,12 +543,6 @@ typedef struct {
   NSString                      *out;
   GSRunLoopScheduler		*sched;
   BOOL				loadingStarted;
-#if	USE_ZLIB
-  z_stream			z;		// context for decompress
-  BOOL				compressing;	// are we compressing?
-  BOOL				decompressing;	// are we decompressing?
-  NSData			*compressed;	// only partially decompressed
-#endif
 
 #if	GS_NONFRAGILE
 }
@@ -586,17 +679,6 @@ typedef struct {
 #endif
       DESTROY(this->client);
 
-#if	USE_ZLIB
-      if (this->compressing == YES)
-	{
-	  deflateEnd(&this->z);
-	}
-      else if (this->decompressing == YES)
-	{
-	  inflateEnd(&this->z);
-	}
-      DESTROY(this->compressed);
-#endif
 #if	!GS_NONFRAGILE
       NSZoneFree([self zone], this);
       _NSURLProtocolInternal = 0;
@@ -822,6 +904,7 @@ typedef struct {
   DESTROY(_credential);
   DESTROY(_writeData);
   DESTROY(_masked);
+  DESTROY(_decoder);
   [super dealloc];
 }
 
@@ -1136,6 +1219,25 @@ typedef struct {
 
 - (void) _didLoad: (NSData*)d
 {
+  if (_decoder != nil)
+    {
+      d = [_decoder decode: d];
+      if (nil == d)
+	{
+	  NSError	*e;
+
+	  e = [NSError errorWithDomain: NSURLErrorDomain
+				  code: NSURLErrorCannotDecodeContentData
+			      userInfo: nil];
+	  [self stopLoading];		// breaks retain loops
+	  [this->client URLProtocol: self didFailWithError: e];
+	  return;
+	}
+      if ([d length] == 0)
+	{
+	  return;
+	}
+    }
   [this->client URLProtocol: self didLoadData: d];
 }
 
@@ -1267,6 +1369,9 @@ typedef struct {
 	  [document deleteHeaderNamed: @"http"];
 	  [_response _setHeaders: [document allHeaders]];
 
+	  ASSIGN(_decoder, [GSHTTPContentDecoder decoderForContentEncoding:
+	    [[document headerNamed: @"content-encoding"] value]]);
+
 	  if (_statusCode == 204 || _statusCode == 304)
 	    {
 	      _complete = YES;	// No body expected.
@@ -1366,20 +1471,6 @@ typedef struct {
 		     didReceiveResponse: _response
 		     cacheStoragePolicy: policy];
 	    }
-	  
-#if	USE_ZLIB
-	  s = [[document headerNamed: @"content-encoding"] value];
-	  if ([s isEqualToString: @"gzip"] || [s isEqualToString: @"x-gzip"])
-	    {
-	      this->decompressing = YES;
-	      this->z.opaque = 0;
-	      this->z.zalloc = zalloc;
-	      this->z.zfree = zfree;
-	      this->z.next_in = 0;
-	      this->z.avail_in = 0;
-	      inflateInit2(&this->z, 1);	// FIXME
-	    }
-#endif
 	}
 
       if (_complete == YES)

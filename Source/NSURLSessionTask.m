@@ -179,6 +179,8 @@ static NSString *taskTemporaryFileLocationKey = @"tempFileLocation";
 static NSString *taskTemporaryFileHandleKey = @"tempFileHandle";
 static NSString *taskInputStreamKey = @"inputStream";
 static NSString *taskUploadData = @"uploadData";
+static NSString *taskContentDecoderKey = @"contentDecoder";
+static NSString *taskDecodeFailedKey = @"decodeFailed";
 
 /* Translate WinSock2 Error Codes */
 #ifdef _WIN32
@@ -571,6 +573,22 @@ header_callback(char *ptr, size_t size, size_t nitems, void *userdata)
       [task _setCookiesFromHeaders: headerFields];
       [task _setResponse: response];
 
+      /* Set up to decompress the body which follows, if need be. */
+      {
+	GSHTTPContentDecoder	*decoder;
+
+	decoder = [GSHTTPContentDecoder decoderForContentEncoding:
+	  [headerFields objectForKey: @"Content-Encoding"]];
+	if (nil == decoder)
+	  {
+	    [taskData removeObjectForKey: taskContentDecoderKey];
+	  }
+	else
+	  {
+	    [taskData setObject: decoder forKey: taskContentDecoderKey];
+	  }
+      }
+
       /* Assume this response is final; the redirection handling below sets
        * this again if the handle is going to be re-added for a new location. */
       [task _setRedirectInProgress: NO];
@@ -849,12 +867,28 @@ write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
   NSMutableDictionary 	*taskData;
   NSData 		*dataFragment;
   NSInteger 		properties;
+  GSHTTPContentDecoder	*decoder;
 
   task = (NSURLSessionTask *)userdata;
   session = [task _session];
   taskData = [task _taskData];
   dataFragment = [[NSData alloc] initWithBytes: ptr length: (size * nmemb)];
   properties = [task _properties];
+
+  decoder = [taskData objectForKey: taskContentDecoderKey];
+  if (nil != decoder)
+    {
+      NSData	*decoded = [decoder decode: dataFragment];
+
+      if (nil == decoded)
+        {
+          [taskData setObject: [NSNumber numberWithBool: YES]
+                       forKey: taskDecodeFailedKey];
+          [dataFragment release];
+          return 0;
+        }
+      ASSIGN(dataFragment, decoded);
+    }
 
   if (properties & GSURLSessionStoresDataInMemory)
     {
@@ -892,7 +926,7 @@ write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
     }
 
   /* Notify delegate */
-  if (properties & GSURLSessionUpdatesDelegate)
+  if ((properties & GSURLSessionUpdatesDelegate) && [dataFragment length] > 0)
     {
       id delegate = [task delegate];
 
@@ -926,6 +960,11 @@ write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
           totalBytesWritten = [downloadTask _countOfBytesWritten];
           totalBytesExpectedToReceive =
             [downloadTask countOfBytesExpectedToReceive];
+          if (nil != decoder)
+            {
+              /* The length of the decompressed body is not known. */
+              totalBytesExpectedToReceive = NSURLSessionTransferSizeUnknown;
+            }
 
           inv = GSURLSessionInvocation(delegate, didWriteDataSel);
           [inv setArgument: &session atIndex: 2];
@@ -1481,6 +1520,13 @@ combineFragments(NSArray *fragments)
 
   error = errorForCURLcode(internal->_easyHandle, code,
     internal->_curlErrorBuffer);
+  if (CURLE_WRITE_ERROR == code
+    && nil != [internal->_taskData objectForKey: taskDecodeFailedKey])
+    {
+      error = [NSError errorWithDomain: NSURLErrorDomain
+				  code: NSURLErrorCannotDecodeContentData
+			      userInfo: nil];
+    }
 
   if (internal->_properties & GSURLSessionWritesDataToFile)
     {

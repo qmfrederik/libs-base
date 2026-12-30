@@ -82,6 +82,27 @@
 @end
 
 
+/* Decompresses a response body with a Content-Encoding of gzip or deflate,
+ * a piece at a time as it is received.
+ */
+@interface GSHTTPContentDecoder : NSObject
+{
+  void			*_stream;	// The zlib z_stream
+  NSMutableData		*_pending;	// Start of body, before _stream
+  BOOL			_deflate;
+  BOOL			_ended;
+}
+/* Returns nil if the body is to be passed on as it is.
+ */
++ (instancetype) decoderForContentEncoding: (NSString*)encoding;
+
+/* Returns the output (possibly empty) for the next piece of the body, or nil
+ * if it can't be decoded.
+ */
+- (NSData*) decode: (NSData*)data;
+@end
+
+
 /* Internal class for handling HTTP protocol client messages
  */
 @interface _NSURLProtocolClient : NSObject <NSURLProtocolClient>
