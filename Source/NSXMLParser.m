@@ -898,9 +898,16 @@ static	Class	concrete = Nil;
     e, NSLocalizedDescriptionKey,
     nil];
   error = [NSError errorWithDomain: NSXMLParserErrorDomain
-			      code: 0
+			      code: [[self parser] errNo]
 			  userInfo: d];
-  ASSIGN(_lastError, error);
+  /* The NSXMLParser error codes are those of libxml2.  Keep the first error
+   * of the XML syntax itself (codes below XML_NS_ERR_XML_NAMESPACE, 200), as
+   * later ones are usually consequences of it.
+   */
+  if (nil == _lastError || 0 == [_lastError code] || [_lastError code] >= 200)
+    {
+      ASSIGN(_lastError, error);
+    }
   [_delegate parser: _owner
     parseErrorOccurred: error];
 }
