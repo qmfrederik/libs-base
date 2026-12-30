@@ -157,11 +157,29 @@ geom_string()
   return 0;
 }
 
+static void
+checkNumbers(NSString *string, double x, double y, double w, double h)
+{
+  NSRect	r = NSRectFromString(string);
+
+  PASS(EQ(r.origin.x, x) && EQ(r.origin.y, y)
+    && EQ(r.size.width, w) && EQ(r.size.height, h),
+    "NSRectFromString reads '%s'", [string UTF8String])
+}
+
 int main()
 { 
   ENTER_POOL
 
   geom_string();
+
+  checkNumbers(@"1 2 3 4", 1, 2, 3, 4);
+  checkNumbers(@"1 2 3 4 0 0 100 100 ", 1, 2, 3, 4);
+  checkNumbers(@"-1.5,.5;+3 4e1", -1.5, 0.5, 3, 40);
+  checkNumbers(@"a - b. 1 2", 1, 2, 0, 0);
+  checkNumbers(@"{{1, 2}, {3, 4}}", 1, 2, 3, 4);
+  checkNumbers(@"", 0, 0, 0, 0);
+  checkNumbers(@"nothing here", 0, 0, 0, 0);
   
   LEAVE_POOL
  

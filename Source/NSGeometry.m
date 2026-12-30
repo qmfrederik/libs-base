@@ -36,6 +36,7 @@
 #import "common.h"
 #include <math.h>
 #import "Foundation/NSGeometry.h"
+#import "Foundation/NSCharacterSet.h"
 #import "Foundation/NSException.h"
 #import "Foundation/NSScanner.h"
 #import "Foundation/NSNotification.h"
@@ -443,6 +444,34 @@ NSSizeFromString(NSString* string)
     }
 }
 
+/* As on macOS, a string which is in neither of the braced forms is read as
+ * up to four numbers (x, y, width, height) with anything between them.
+ */
+static NSRect
+rectFromNumbers(NSScanner *scanner)
+{
+  CGFloat	v[4] = { 0, 0, 0, 0 };
+  unsigned	count = 0;
+
+  [scanner setScanLocation: 0];
+  [scanner setCharactersToBeSkipped: [[NSCharacterSet
+    characterSetWithCharactersInString: @"+-.0123456789"] invertedSet]];
+  while (count < 4 && [scanner isAtEnd] == NO)
+    {
+      if ((*scanFloatImp)(scanner, scanFloatSel, &v[count]))
+	{
+	  count++;
+	}
+      else
+	{
+	  /* A sign or point which does not start a number.
+	   */
+	  [scanner setScanLocation: [scanner scanLocation] + 1];
+	}
+    }
+  return NSMakeRect(v[0], v[1], v[2], v[3]);
+}
+
 NSRect
 NSRectFromString(NSString* string)
 {
@@ -498,7 +527,7 @@ NSRectFromString(NSString* string)
 	}
       else
 	{
-	  return NSMakeRect(0, 0, 0, 0);
+	  return rectFromNumbers(scanner);
 	}
     }
 }
