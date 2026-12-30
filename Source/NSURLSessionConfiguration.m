@@ -32,6 +32,7 @@
 #import "Foundation/NSURLCredentialStorage.h"
 #import "Foundation/NSURLSession.h"
 #import "Foundation/NSHTTPCookie.h"
+#import "Foundation/NSHTTPCookieStorage.h"
 
 #include <curl/curl.h>
 
@@ -49,14 +50,30 @@ static NSURLSessionConfiguration * def = nil;
     }
 }
 
+/* As on macOS, a default session uses the shared cookie storage. */
+static void
+useSharedCookieStorage(NSURLSessionConfiguration *configuration)
+{
+  [configuration setHTTPCookieStorage:
+    [NSHTTPCookieStorage sharedHTTPCookieStorage]];
+  [configuration setHTTPShouldSetCookies: YES];
+  [configuration setHTTPCookieAcceptPolicy:
+    NSHTTPCookieAcceptPolicyOnlyFromMainDocumentDomain];
+}
+
 + (NSURLSessionConfiguration *) defaultSessionConfiguration
 {
-  return AUTORELEASE([def copy]);
+  NSURLSessionConfiguration	*configuration = [def copy];
+
+  useSharedCookieStorage(configuration);
+  return AUTORELEASE(configuration);
 }
 
 + (NSURLSessionConfiguration *) ephemeralSessionConfiguration
 {
-  // return default session since we don't store any data on disk anyway
+  /* We have no cookie storage which is only kept in memory, so an ephemeral
+   * session has none.
+   */
   return AUTORELEASE([def copy]);
 }
 
@@ -66,6 +83,7 @@ static NSURLSessionConfiguration * def = nil;
   NSURLSessionConfiguration * configuration = [def copy];
 
   configuration->_identifier = [identifier copy];
+  useSharedCookieStorage(configuration);
   return AUTORELEASE(configuration);
 }
 

@@ -568,8 +568,27 @@ header_callback(char *ptr, size_t size, size_t nitems, void *userdata)
       AUTORELEASE(response);
       RELEASE(fields);
 
-      [task _setCookiesFromHeaders: headerFields];
+      [task _setCookiesFromHeaders: headerFields forURL: url];
       [task _setResponse: response];
+
+      /* A redirected request, whether we or libcurl follow it, needs the
+       * cookies of its own URL, including any just set.
+       */
+      if (statusCode >= 300 && statusCode < 400)
+        {
+          NSString	*location = [headerFields objectForKey: @"Location"];
+
+          if (nil != location)
+            {
+              NSURL	*target;
+
+              target = [NSURL URLWithString: location relativeToURL: url];
+              if (nil != target)
+                {
+                  [task _setHeadersForURL: [target absoluteURL]];
+                }
+            }
+        }
 
       /* Assume this response is final; the redirection handling below sets
        * this again if the handle is going to be re-added for a new location. */
@@ -1257,6 +1276,8 @@ write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
       [self _setCountOfBytesExpectedToSend: 0];
 
       [self _setCurrentRequest: userRequest];
+      /* The delegate may have changed the URL. */
+      [self _setHeadersForURL: [userRequest URL]];
 
       /* Update URL in easy handle */
       curl_easy_setopt(internal->_easyHandle, CURLOPT_URL,
@@ -1581,16 +1602,18 @@ combineFragments(NSArray *fragments)
 
 /* Called in header_callback */
 - (void) _setCookiesFromHeaders: (NSDictionary *)headers
+			 forURL: (NSURL *)url
 {
-  NSURL				*url;
   NSArray 			*cookies;
+  NSURL				*mainDocumentURL;
   NSURLSessionConfiguration 	*config;
 
   config = [internal->_session configuration];
-  url = [internal->_currentRequest URL];
+  mainDocumentURL = [internal->_currentRequest mainDocumentURL];
 
   /* FIXME: Implement NSHTTPCookieAcceptPolicyOnlyFromMainDocumentDomain */
   if (NSHTTPCookieAcceptPolicyNever != [config HTTPCookieAcceptPolicy]
+      && [internal->_originalRequest HTTPShouldHandleCookies]
       && nil != [config HTTPCookieStorage])
     {
       cookies = [NSHTTPCookie cookiesWithResponseHeaderFields: headers
@@ -1599,10 +1622,87 @@ combineFragments(NSArray *fragments)
         {
           [[config HTTPCookieStorage] setCookies: cookies
                                           forURL: url
-                                 mainDocumentURL: nil];
+                                 mainDocumentURL:
+            (nil == mainDocumentURL) ? url : mainDocumentURL];
         }
     }
 } /* _setCookiesFromHeaders */
+
+- (void) _setHeadersForURL: (NSURL *)url
+{
+  NSURLSessionConfiguration		*configuration;
+  NSDictionary 				*immConfigHeaders;
+  NSHTTPCookieStorage 			*storage;
+  _GSMutableInsensitiveDictionary	*requestHeaders;
+  _GSMutableInsensitiveDictionary	*configHeaders;
+  NSString				*cookie = nil;
+  struct curl_slist			*headerList = NULL;
+
+  configuration = [internal->_session configuration];
+  requestHeaders = AUTORELEASE(
+    [[internal->_originalRequest _insensitiveHeaders] mutableCopy]);
+
+  /* Process config headers */
+  immConfigHeaders = [configuration HTTPAdditionalHeaders];
+  if (nil != immConfigHeaders)
+    {
+      configHeaders = AUTORELEASE([[_GSMutableInsensitiveDictionary alloc]
+		       initWithDictionary: immConfigHeaders
+				copyItems: NO]);
+
+      /* Merge Headers.
+       *
+       * If the same header appears in both the configuration's
+       * HTTPAdditionalHeaders and the request object (where applicable),
+       * the request object’s value takes precedence.
+       */
+      [configHeaders
+       addEntriesFromDictionary: (NSDictionary *)requestHeaders];
+      requestHeaders = configHeaders;
+    }
+
+  /* Use stored cookies is instructed to do so
+   */
+  storage = [configuration HTTPCookieStorage];
+  if (nil != storage && [configuration HTTPShouldSetCookies]
+    && [internal->_originalRequest HTTPShouldHandleCookies])
+    {
+      GS_GENERIC_CLASS(NSArray, NSHTTPCookie *)	*cookies;
+
+      cookies = [storage cookiesForURL: url];
+      if ([cookies count] > 0)
+	{
+	  cookie = [[NSHTTPCookie requestHeaderFieldsWithCookies: cookies]
+	    objectForKey: @"Cookie"];
+	}
+    }
+
+  /* The stored cookies replace any Cookie header of the request.  They are
+   * not put in the header list, as libcurl leaves a Cookie header out of that
+   * when it follows a redirect to another host.
+   */
+  if (nil != cookie)
+    {
+      [requestHeaders removeObjectForKey: @"Cookie"];
+    }
+  curl_easy_setopt(internal->_easyHandle, CURLOPT_COOKIE, [cookie UTF8String]);
+
+  /* Append Headers to the libcurl header list
+   */
+  for (id key in requestHeaders)
+    {
+      NSString	*headerLine;
+      id 	object = [requestHeaders objectForKey: key];
+
+      headerLine = [NSString stringWithFormat: @"%@: %@", key, object];
+
+      /* We have removed all reserved headers in NSURLRequest */
+      headerList = curl_slist_append(headerList, [headerLine UTF8String]);
+    }
+  curl_easy_setopt(internal->_easyHandle, CURLOPT_HTTPHEADER, headerList);
+  curl_slist_free_all(internal->_headerList);
+  internal->_headerList = headerList;
+} /* _setHeadersForURL */
 
 // ########### Public Methods
 
@@ -1848,18 +1948,11 @@ combineFragments(NSArray *fragments)
   NSString				*httpMethod;
   NSData 				*certificateBlob;
   NSURL 				*url;
-  NSDictionary 				*immConfigHeaders;
-  NSHTTPCookieStorage 			*storage;
-
-  _GSMutableInsensitiveDictionary	*requestHeaders = nil;
-  _GSMutableInsensitiveDictionary	*configHeaders = nil;
 
   configuration = [internal->_session configuration];
   request = internal->_currentRequest;
   httpMethod = [[internal->_originalRequest HTTPMethod] lowercaseString];
   url = [internal->_originalRequest URL];
-  requestHeaders = AUTORELEASE(
-    [[internal->_originalRequest _insensitiveHeaders] mutableCopy]);
 
 
   /* Easy Handle Configuration
@@ -2004,63 +2097,7 @@ combineFragments(NSArray *fragments)
 #endif
     }
 
-  /* Process config headers */
-  immConfigHeaders = [configuration HTTPAdditionalHeaders];
-  if (nil != immConfigHeaders)
-    {
-      configHeaders = AUTORELEASE([[_GSMutableInsensitiveDictionary alloc]
-		       initWithDictionary: immConfigHeaders
-				copyItems: NO]);
-
-      /* Merge Headers.
-       *
-       * If the same header appears in both the configuration's
-       * HTTPAdditionalHeaders and the request object (where applicable),
-       * the request object’s value takes precedence.
-       */
-      [configHeaders
-       addEntriesFromDictionary: (NSDictionary *)requestHeaders];
-      requestHeaders = configHeaders;
-    }
-
-  /* Use stored cookies is instructed to do so
-   */
-  storage = [configuration HTTPCookieStorage];
-  if (nil != storage && [configuration HTTPShouldSetCookies])
-    {
-      NSDictionary			*cookieHeaders;
-      GS_GENERIC_CLASS(NSArray, NSHTTPCookie *)	*cookies;
-
-      /* No headers were set */
-      if (nil == requestHeaders)
-	{
-	  requestHeaders = [_GSMutableInsensitiveDictionary dictionary];
-	}
-
-      cookies = [storage cookiesForURL: url];
-      if ([cookies count] > 0)
-	{
-	  cookieHeaders =
-	    [NSHTTPCookie requestHeaderFieldsWithCookies: cookies];
-	  [requestHeaders addEntriesFromDictionary: cookieHeaders];
-	}
-    }
-
-  /* Append Headers to the libcurl header list
-   */
-  for (id key in requestHeaders)
-	  {
-      NSString	*headerLine;
-	    id 		object = [requestHeaders objectForKey: key];
-
-      headerLine = [NSString stringWithFormat: @"%@: %@", key, object];
-
-      /* We have removed all reserved headers in NSURLRequest */
-      internal->_headerList = curl_slist_append(internal->_headerList,
-	[headerLine UTF8String]);
-    }
-  curl_easy_setopt(internal->_easyHandle, CURLOPT_HTTPHEADER,
-    internal->_headerList);
+  [self _setHeadersForURL: url];
   LEAVE_POOL
 }
 @end

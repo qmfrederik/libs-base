@@ -81,7 +81,10 @@
 -(void)_setCurrentRequest: (NSURLRequest *)request;
 
 -(void)_setResponse: (NSURLResponse *)response;
--(void)_setCookiesFromHeaders: (NSDictionary *)headers;
+-(void)_setCookiesFromHeaders: (NSDictionary *)headers
+		       forURL: (NSURL *)url;
+/* Set the headers and cookies to send in a request for url. */
+-(void)_setHeadersForURL: (NSURL *)url;
 
 -(void)_setCountOfBytesSent: (int64_t)count;
 -(void)_setCountOfBytesReceived: (int64_t)count;
