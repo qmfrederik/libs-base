@@ -4222,41 +4222,90 @@ register_printf_atsign ()
     initWithCharactersNoCopy: s length: len freeWhenDone: YES]);
 }
 
+/* Returns a string with the case of every character converted.  With ICU the
+ * full (locale independent) Unicode mappings are used, so the length of the
+ * result may differ from that of the original.
+ */
+static NSString *
+convertCase(NSString *string, BOOL toUpper)
+{
+  unichar	*s;
+  NSUInteger	i;
+  NSUInteger	len = [string length];
+  BOOL		changed = NO;
+
+  if (len == 0)
+    {
+      return IMMUTABLE(string);
+    }
+  s = NSZoneMalloc([string zone], sizeof(unichar)*len);
+  [string getCharacters: s range: ((NSRange){0, len})];
+
+#if	GS_USE_ICU
+  for (i = 0; i < len && s[i] < 128; i++)
+    ;
+  if (i < len && len < INT32_MAX / 3)
+    {
+      int32_t	(*convert)(UChar*, int32_t, const UChar*, int32_t,
+	const char*, UErrorCode*) = toUpper ? u_strToUpper : u_strToLower;
+      int32_t	size = (int32_t)len;
+      int32_t	used;
+      UErrorCode	err = U_ZERO_ERROR;
+      unichar	*d = NSZoneMalloc([string zone], sizeof(unichar)*size);
+
+      used = (*convert)((UChar*)d, size, (const UChar*)s, (int32_t)len,
+	"", &err);
+      if (U_BUFFER_OVERFLOW_ERROR == err)
+	{
+	  size = used;
+	  d = NSZoneRealloc([string zone], d, sizeof(unichar)*size);
+	  err = U_ZERO_ERROR;
+	  used = (*convert)((UChar*)d, size, (const UChar*)s, (int32_t)len,
+	    "", &err);
+	}
+      if (U_SUCCESS(err))
+	{
+	  if (used == len && memcmp(s, d, sizeof(unichar)*len) == 0)
+	    {
+	      NSZoneFree([string zone], s);
+	      NSZoneFree([string zone], d);
+	      return IMMUTABLE(string);
+	    }
+	  NSZoneFree([string zone], s);
+	  return AUTORELEASE([[NSStringClass allocWithZone:
+	    NSDefaultMallocZone()] initWithCharactersNoCopy: d
+	    length: used freeWhenDone: YES]);
+	}
+      NSZoneFree([string zone], d);	// Fall back to simple mappings
+    }
+#endif
+
+  for (i = 0; i < len; i++)
+    {
+      unichar	c = toUpper ? uni_toupper(s[i]) : uni_tolower(s[i]);
+
+      if (c != s[i])
+	{
+	  s[i] = c;
+	  changed = YES;
+	}
+    }
+  if (NO == changed)
+    {
+      NSZoneFree([string zone], s);
+      return IMMUTABLE(string);
+    }
+  return AUTORELEASE([[NSStringClass allocWithZone: NSDefaultMallocZone()]
+    initWithCharactersNoCopy: s length: len freeWhenDone: YES]);
+}
+
 /**
  * Returns a copy of the receiver with all characters converted
  * to lowercase.
  */
 - (NSString*) lowercaseString
 {
-  static NSCharacterSet	*uc = nil;
-  unichar	*s;
-  unsigned	count;
-  NSRange	start;
-  unsigned	len = [self length];
-
-  if (len == 0)
-    {
-      return IMMUTABLE(self);
-    }
-  if (uc == nil)
-    {
-      uc = RETAIN([NSCharacterSet uppercaseLetterCharacterSet]);
-    }
-  start = [self rangeOfCharacterFromSet: uc
-				options: NSLiteralSearch
-				  range: ((NSRange){0, len})];
-  if (start.length == 0)
-    {
-      return IMMUTABLE(self);
-    }
-  s = NSZoneMalloc([self zone], sizeof(unichar)*len);
-  [self getCharacters: s range: ((NSRange){0, len})];
-  for (count = start.location; count < len; count++)
-    {
-      s[count] = uni_tolower(s[count]);
-    }
-  return AUTORELEASE([[NSStringClass allocWithZone: NSDefaultMallocZone()]
-    initWithCharactersNoCopy: s length: len freeWhenDone: YES]);
+  return convertCase(self, NO);
 }
 
 /**
@@ -4265,37 +4314,8 @@ register_printf_atsign ()
  */
 - (NSString*) uppercaseString
 {
-  static NSCharacterSet	*lc = nil;
-  unichar	*s;
-  unsigned	count;
-  NSRange	start;
-  unsigned	len = [self length];
-
-  if (len == 0)
-    {
-      return IMMUTABLE(self);
-    }
-  if (lc == nil)
-    {
-      lc = RETAIN([NSCharacterSet lowercaseLetterCharacterSet]);
-    }
-  start = [self rangeOfCharacterFromSet: lc
-				options: NSLiteralSearch
-				  range: ((NSRange){0, len})];
-  if (start.length == 0)
-    {
-      return IMMUTABLE(self);
-    }
-  s = NSZoneMalloc([self zone], sizeof(unichar)*len);
-  [self getCharacters: s range: ((NSRange){0, len})];
-  for (count = start.location; count < len; count++)
-    {
-      s[count] = uni_toupper(s[count]);
-    }
-  return AUTORELEASE([[NSStringClass allocWithZone: NSDefaultMallocZone()]
-    initWithCharactersNoCopy: s length: len freeWhenDone: YES]);
+  return convertCase(self, YES);
 }
-
 
 enum GSStringOption {
   GSStringOptionUppercase = 0,

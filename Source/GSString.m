@@ -4209,20 +4209,6 @@ agree, create a new GSCInlineString otherwise.
   return lossyCString_u((GSStr)self);
 }
 
-- (id) lowercaseString
-{
-  GSUInlineString	*o;
-  unsigned		i;
-
-  o = [newUInline(_count, [self zone]) autorelease];
-  i = _count;
-  while (i-- > 0)
-    {
-      o->_contents.u[i] = uni_tolower(_contents.u[i]);
-    }
-  return o;
-}
-
 - (id) mutableCopy
 {
   GSMutableString	*obj;
@@ -4304,20 +4290,6 @@ agree, create a new GSCInlineString otherwise.
       return substring_u((GSStr)self, aRange);
     }
   return [super substringWithRange: aRange];
-}
-
-- (id) uppercaseString
-{
-  GSUInlineString	*o;
-  unsigned		i;
-
-  o = [newUInline(_count, [self zone]) autorelease];
-  i = _count;
-  while (i-- > 0)
-    {
-      o->_contents.u[i] = uni_toupper(_contents.u[i]);
-    }
-  return o;
 }
 
 // private method for Unicode level 3 implementation
@@ -5040,24 +5012,6 @@ NSAssert(_flags.owned == 1 && _zone != 0, NSInternalInconsistencyException);
     return lossyCString_c((GSStr)self);
 }
 
-- (id) lowercaseString
-{
-  if (_flags.wide == 1)
-    {
-      GSUInlineString	*o;
-      unsigned          i;
-
-      o = newUInline(_count, [self zone]);
-      i = _count;
-      while (i-- > 0)
-	{
-          o->_contents.u[i] = uni_tolower(_contents.u[i]);
-	}
-      return [o autorelease];
-    }
-  return [super lowercaseString];
-}
-
 - (BOOL) makeImmutable
 {
 NSAssert(_flags.owned == 1 && _zone != 0, NSInternalInconsistencyException);
@@ -5425,24 +5379,6 @@ NSAssert(_flags.owned == 1 && _zone != 0, NSInternalInconsistencyException);
           return o;
         }
     }
-}
-
-- (id) uppercaseString
-{
-  if (_flags.wide == 1)
-    {
-      GSUInlineString	*o;
-      unsigned		i;
-
-      o = [newUInline(_count, [self zone]) autorelease];
-      i = _count;
-      while (i-- > 0)
-	{
-          o->_contents.u[i] = uni_toupper(_contents.u[i]);
-	}
-      return o;
-    }
-  return [super uppercaseString];
 }
 
 - (const char *) UTF8String
