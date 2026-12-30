@@ -534,6 +534,93 @@ failure:
 }
 
 
+/* Set *errorPtr (if wanted) to the Cocoa error describing a failure to write
+ * to path, where underlying is the system error (or nil if there is none)
+ * and code is used when the system error does not tell us anything better.
+ */
+static void
+setWriteError(NSError **errorPtr, NSString *path, NSError *underlying,
+  NSInteger code)
+{
+  NSMutableDictionary	*userInfo;
+
+  if (0 == errorPtr)
+    {
+      return;
+    }
+  if (underlying != nil)
+    {
+      switch ([underlying code])
+	{
+#if	defined(_WIN32)
+	  case ERROR_FILE_NOT_FOUND:
+	  case ERROR_PATH_NOT_FOUND:
+	    code = NSFileNoSuchFileError;
+	    break;
+	  case ERROR_ACCESS_DENIED:
+	    {
+	      BOOL	isDir = NO;
+
+	      /* Windows also reports this for an attempt to replace
+	       * a directory.
+	       */
+	      if (NO == [[NSFileManager defaultManager]
+		fileExistsAtPath: path isDirectory: &isDir] || NO == isDir)
+		{
+		  code = NSFileWriteNoPermissionError;
+		}
+	    }
+	    break;
+	  case ERROR_WRITE_PROTECT:
+	    code = NSFileWriteVolumeReadOnlyError;
+	    break;
+	  case ERROR_DISK_FULL:
+	  case ERROR_HANDLE_DISK_FULL:
+	    code = NSFileWriteOutOfSpaceError;
+	    break;
+	  case ERROR_INVALID_NAME:
+	  case ERROR_FILENAME_EXCED_RANGE:
+	    code = NSFileWriteInvalidFileNameError;
+	    break;
+#else
+	  case ENOENT:
+	    code = NSFileNoSuchFileError;
+	    break;
+	  case EACCES:
+	  case EPERM:
+	    code = NSFileWriteNoPermissionError;
+	    break;
+	  case EROFS:
+	    code = NSFileWriteVolumeReadOnlyError;
+	    break;
+	  case ENOSPC:
+#ifdef	EDQUOT
+	  case EDQUOT:
+#endif
+	    code = NSFileWriteOutOfSpaceError;
+	    break;
+	  case ENAMETOOLONG:
+	    code = NSFileWriteInvalidFileNameError;
+	    break;
+#endif
+	  default:
+	    break;
+	}
+    }
+  userInfo = [NSMutableDictionary dictionaryWithCapacity: 2];
+  if (path != nil)
+    {
+      [userInfo setObject: path forKey: NSFilePathErrorKey];
+    }
+  if (underlying != nil)
+    {
+      [userInfo setObject: underlying forKey: NSUnderlyingErrorKey];
+    }
+  *errorPtr = [NSError errorWithDomain: NSCocoaErrorDomain
+				  code: code
+			      userInfo: userInfo];
+}
+
 /*
  *	NB, The start of the NSMutableDataMalloc instance variables must be
  *	identical to that of NSDataMalloc in order to inherit its methods.
@@ -1968,6 +2055,7 @@ failure:
   FILE		*theFile;
   BOOL		useAuxiliaryFile = NO;
   BOOL		error_BadPath = YES;
+  NSError	*failure = nil;
 
   wthePath[0] = L'\0';
   wtheResolvedPath[0] = L'\0';
@@ -1982,6 +2070,7 @@ failure:
   if (error_BadPath)
     {
       NSWarnMLog(@"Open (%@) attempt failed - bad path",path);
+      setWriteError(errorPtr, path, nil, NSFileWriteInvalidFileNameError);
       return NO;
     }
 
@@ -2077,9 +2166,10 @@ failure:
 	{
 	  DWORD err = GetLastError();
 
+	  failure = [NSError _systemError: err];
 	  NSWarnMLog(@"GetTempFileName (%@) failed - %@",
 	    [NSString stringWithCharacters: tempDir length: wcslen(tempDir)],
-	    [NSError _systemError: err]);
+	    failure);
 	  goto failure;
 	}
     }
@@ -2093,9 +2183,10 @@ failure:
     {
       /* Something went wrong; we weren't
        * even able to open the file. */
+      failure = [NSError _last];
       NSWarnMLog(@"Open (%@) failed - %@",
 	[NSString stringWithCharacters: wthePath length: wcslen(wthePath)],
-	  [NSError _last]);
+	  failure);
       goto failure;
     }
 
@@ -2107,9 +2198,10 @@ failure:
   if (c < (int)[self length])        /* We failed to write everything for
                                  * some reason. */
     {
+      failure = [NSError _last];
       NSWarnMLog(@"Fwrite (%@) failed - %@",
 	[NSString stringWithCharacters: wthePath length: wcslen(wthePath)],
-	[NSError _last]);
+	failure);
       goto failure;
     }
 
@@ -2120,9 +2212,10 @@ failure:
                                  * closing the file, but we got here,
                                  * so we need to deal with it. */
     {
+      failure = [NSError _last];
       NSWarnMLog(@"Fclose (%@) failed - %@",
 	[NSString stringWithCharacters: wthePath length: wcslen(wthePath)],
-	[NSError _last]);
+	failure);
       goto failure;
     }
 
@@ -2203,14 +2296,14 @@ failure:
 
       if (c != 0)               /* Many things could go wrong, I guess. */
         {
-	  NSError	*e = [NSError _systemError: err];
+	  failure = [NSError _systemError: err];
 
           NSWarnMLog(@"Rename ('%@' to '%@') failed - %@",
 	    [NSString stringWithCharacters: wthePath
 				    length: wcslen(wthePath)],
 	    [NSString stringWithCharacters: destPathForMove
 				    length: wcslen(destPathForMove)],
-	    e);
+	    failure);
           goto failure;
         }
 
@@ -2260,6 +2353,7 @@ failure:
     {
       _wunlink(wthePath);
     }
+  setWriteError(errorPtr, path, failure, NSFileWriteUnknownError);
   return NO;
 
 #else
@@ -2270,6 +2364,7 @@ failure:
   FILE		*theFile;
   BOOL		useAuxiliaryFile = NO;
   BOOL		error_BadPath = YES;
+  NSError	*failure = nil;
 
   if (writeOptionsMask & NSDataWritingAtomic)
     {
@@ -2289,6 +2384,7 @@ failure:
   if (error_BadPath)
     {
       NSWarnMLog(@"Open (%@) attempt failed - bad path",path);
+      setWriteError(errorPtr, path, nil, NSFileWriteInvalidFileNameError);
       return NO;
     }
 
@@ -2309,7 +2405,8 @@ failure:
       thePath[length + 6] = '\0';
       if ((desc = mkstemp(thePath)) < 0)
 	{
-          NSWarnMLog(@"mkstemp (%s) failed - %@", thePath, [NSError _last]);
+          failure = [NSError _last];
+          NSWarnMLog(@"mkstemp (%s) failed - %@", thePath, failure);
           goto failure;
 	}
       /* Created writable files are supposed to only have read and/or
@@ -2341,7 +2438,8 @@ failure:
       strncat(thePath, "XXXXXX", 6);
       if (mktemp(thePath) == 0)
 	{
-          NSWarnMLog(@"mktemp (%s) failed - %@", thePath, [NSError _last]);
+          failure = [NSError _last];
+          NSWarnMLog(@"mktemp (%s) failed - %@", thePath, failure);
           goto failure;
 	}
     }
@@ -2357,7 +2455,8 @@ failure:
     {
       /* Something went wrong; we weren't
        * even able to open the file. */
-      NSWarnMLog(@"Open (%s) failed - %@", thePath, [NSError _last]);
+      failure = [NSError _last];
+      NSWarnMLog(@"Open (%s) failed - %@", thePath, failure);
       goto failure;
     }
 
@@ -2368,7 +2467,8 @@ failure:
 
   if (c < (int)[self length])        /* We failed to write everything. */
     {
-      NSWarnMLog(@"Fwrite (%s) failed - %@", thePath, [NSError _last]);
+      failure = [NSError _last];
+      NSWarnMLog(@"Fwrite (%s) failed - %@", thePath, failure);
       fclose(theFile);
       goto failure;
     }
@@ -2380,7 +2480,8 @@ failure:
                                  * closing the file, but we got here,
                                  * so we need to deal with it. */
     {
-      NSWarnMLog(@"Fclose (%s) failed - %@", thePath, [NSError _last]);
+      failure = [NSError _last];
+      NSWarnMLog(@"Fclose (%s) failed - %@", thePath, failure);
       goto failure;
     }
 
@@ -2400,8 +2501,9 @@ failure:
       c = rename(thePath, theRealPath);
       if (c != 0)               /* Many things could go wrong, I guess. */
         {
+	  failure = [NSError _last];
 	  NSWarnMLog(@"Rename ('%s' to '%s') failed - %@",
-	    thePath, theRealPath, [NSError _last]);
+	    thePath, theRealPath, failure);
           goto failure;
         }
 
@@ -2453,6 +2555,7 @@ failure:
     {
       unlink(thePath);
     }
+  setWriteError(errorPtr, path, failure, NSFileWriteUnknownError);
   return NO;
 #endif
 }
@@ -2469,7 +2572,11 @@ failure:
     }
   else
     {
-      return [url setResourceData: self];
+      if ([url setResourceData: self])
+	{
+	  return YES;
+	}
+      setWriteError(errorPtr, nil, nil, NSFileWriteUnknownError);
     }
   return NO;
 }
