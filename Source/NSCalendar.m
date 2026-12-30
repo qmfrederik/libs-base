@@ -406,6 +406,222 @@ _unitDays(UCalendar *cal, NSCalendarUnit unit, const GSDay *d,
         return NO;
     }
 }
+
+/* Whether d is the day on which unit, having the value sought, begins. */
+static BOOL
+_beginsOnDay(UCalendar *cal, NSCalendarUnit unit, int32_t value,
+  int32_t firstWeekday, NSUInteger options, const GSDay *d)
+{
+  GSDay		o;
+
+  switch (unit)
+    {
+      case NSCalendarUnitDay:
+        if (d->day == value)
+          {
+            return YES;
+          }
+        /* Unless matching strictly, a month which is too short still has a
+         * match: the day after it, or its last day.
+         */
+        if (options & NSCalendarMatchStrictly)
+          {
+            return NO;
+          }
+        if (options & NSCalendarMatchPreviousTimePreservingSmallerUnits)
+          {
+            return d->day == d->monthLength && d->monthLength < value;
+          }
+        if (d->day != 1)
+          {
+            return NO;
+          }
+        _day(cal, d->jd - 1, &o);
+        return o.monthLength < value;
+      case NSCalendarUnitWeekday:
+        return d->weekday == value;
+      case NSCalendarUnitWeekdayOrdinal:
+        return d->day == 7 * (value - 1) + 1;
+      case NSCalendarUnitWeekOfMonth:
+        return d->weekOfMonth == value
+          && (d->weekday == firstWeekday || d->day == 1);
+      case NSCalendarUnitWeekOfYear:
+        return d->weekOfYear == value && d->weekday == firstWeekday;
+      case NSCalendarUnitMonth:
+        return d->month == value && d->day == 1;
+      case NSCalendarUnitQuarter:
+        return d->month == 3 * value - 2 && d->day == 1;
+      default:
+        return NO;
+    }
+}
+
+/* The first moment after (or before) the given time, in seconds since 1970,
+ * at which unit takes the value and all smaller units are at their start.
+ */
+static BOOL
+_nextTime(UCalendar *cal, NSCalendarUnit unit, NSInteger value,
+  NSTimeInterval time, int32_t firstWeekday, NSUInteger options,
+  NSTimeInterval *result)
+{
+  BOOL		backwards = (options & NSCalendarSearchBackwards) ? YES : NO;
+  int		direction = backwards ? -1 : 1;
+  UErrorCode	err = U_ZERO_ERROR;
+  NSTimeInterval	t;
+  NSInteger	min = 1;
+  NSInteger	max;
+  int32_t	jd;
+  GSDay		d;
+  int		i;
+
+#define IS_BEYOND(x) (backwards ? (x) < time : (x) > time)
+
+  switch (unit)
+    {
+      case NSCalendarUnitYear:
+      case NSCalendarUnitYearForWeekOfYear:
+        max = INT32_MAX;
+        break;
+      case NSCalendarUnitQuarter: max = 4; break;
+      case NSCalendarUnitMonth: max = 13; break;
+      case NSCalendarUnitWeekOfYear: max = 53; break;
+      case NSCalendarUnitWeekOfMonth: max = 6; break;
+      case NSCalendarUnitDay: max = 31; break;
+      case NSCalendarUnitWeekday: max = 7; break;
+      case NSCalendarUnitWeekdayOrdinal: max = 5; break;
+      case NSCalendarUnitHour: min = 0; max = 23; break;
+      case NSCalendarUnitMinute:
+      case NSCalendarUnitSecond: min = 0; max = 59; break;
+      case NSCalendarUnitNanosecond: min = 0; max = 999999999; break;
+      default:
+        return NO;
+    }
+  if (value < min || value > max)
+    {
+      return NO;
+    }
+
+  if (unit == NSCalendarUnitNanosecond)
+    {
+      t = floor(time) + value / 1.0e9;
+      if (!IS_BEYOND(t))
+        {
+          t += direction;
+        }
+      *result = t;
+      return YES;
+    }
+
+  if (unit == NSCalendarUnitMinute || unit == NSCalendarUnitSecond)
+    {
+      int	step = 1;
+
+      t = floor(time);
+      if (unit == NSCalendarUnitMinute)
+        {
+          step = 60;
+          ucal_setMillis(cal, t * SECOND_TO_MILLI, &err);
+          t -= ucal_get(cal, UCAL_SECOND, &err);
+        }
+      /* Stepping through real time copes with daylight saving changes. */
+      for (i = 0; i <= 180; i++, t += direction * step)
+        {
+          if (IS_BEYOND(t))
+            {
+              ucal_setMillis(cal, t * SECOND_TO_MILLI, &err);
+              if (ucal_get(cal, _NSCalendarUnitToDateField(unit), &err) == value
+                && (unit == NSCalendarUnitSecond
+                  || ucal_get(cal, UCAL_SECOND, &err) == 0))
+                {
+                  *result = t;
+                  return U_SUCCESS(err);
+                }
+            }
+        }
+      return NO;
+    }
+
+  jd = _julianDay(cal, floor(time * SECOND_TO_MILLI));
+
+  if (unit == NSCalendarUnitYear || unit == NSCalendarUnitYearForWeekOfYear)
+    {
+      _day(cal, jd, &d);
+      ucal_clear(cal);
+      ucal_set(cal, UCAL_ERA, d.era);
+      if (unit == NSCalendarUnitYear)
+        {
+          ucal_set(cal, UCAL_YEAR, (int32_t)value);
+          ucal_set(cal, UCAL_MONTH, 0);
+          ucal_set(cal, UCAL_DAY_OF_MONTH, 1);
+        }
+      else
+        {
+          ucal_set(cal, UCAL_YEAR_WOY, (int32_t)value);
+          ucal_set(cal, UCAL_WEEK_OF_YEAR, 1);
+          ucal_set(cal, UCAL_DAY_OF_WEEK, firstWeekday);
+        }
+      jd = _julianDay(cal, ucal_getMillis(cal, &err));
+      t = _startOfDay(cal, jd) / SECOND_TO_MILLI;
+      if (U_FAILURE(err) || !IS_BEYOND(t))
+        {
+          return NO;
+        }
+      *result = t;
+      return YES;
+    }
+
+  if (unit == NSCalendarUnitHour)
+    {
+      UCalendarWallTimeOption	skipped = UCAL_WALLTIME_NEXT_VALID;
+      UCalendarWallTimeOption	repeated = UCAL_WALLTIME_FIRST;
+
+      if (options & NSCalendarMatchNextTimePreservingSmallerUnits)
+        {
+          skipped = UCAL_WALLTIME_LAST;
+        }
+      else if (options & NSCalendarMatchPreviousTimePreservingSmallerUnits)
+        {
+          skipped = UCAL_WALLTIME_FIRST;
+        }
+      if (options & NSCalendarMatchLast)
+        {
+          repeated = UCAL_WALLTIME_LAST;
+        }
+      for (i = 0; i < 4; i++, jd += direction)
+        {
+          BOOL	exists;
+
+          t = _wallTime(cal, jd, (int32_t)value, 0, 0,
+            skipped, repeated, &exists) / SECOND_TO_MILLI;
+          if ((exists || !(options & NSCalendarMatchStrictly))
+            && IS_BEYOND(t))
+            {
+              *result = t;
+              return YES;
+            }
+        }
+      return NO;
+    }
+
+  /* The remaining units begin with a day; the rarest of them (week 53)
+   * occurs at least once in any seven years.
+   */
+  for (i = 0; i < 7 * 366; i++, jd += direction)
+    {
+      _day(cal, jd, &d);
+      if (_beginsOnDay(cal, unit, (int32_t)value, firstWeekday, options, &d))
+        {
+          t = _startOfDay(cal, jd) / SECOND_TO_MILLI;
+          if (IS_BEYOND(t))
+            {
+              *result = t;
+              return YES;
+            }
+        }
+    }
+  return NO;
+#undef IS_BEYOND
+}
 #endif /* GS_USE_ICU */
 
 @implementation NSCalendar (PrivateMethods)
@@ -1477,6 +1693,34 @@ do \
 
   [comps setValue: value forComponent: unit];
   return [self dateByAddingComponents: comps toDate: date options: options];
+}
+
+- (NSDate*) nextDateAfterDate: (NSDate*)date
+                 matchingUnit: (NSCalendarUnit)unit
+                        value: (NSInteger)value
+                      options: (NSCalendarOptions)options
+{
+#if GS_USE_ICU == 1
+  NSTimeInterval	result;
+  void			*cal;
+  BOOL			found;
+
+  if (date == nil || (cal = [self _openCalendarFor: my->tz]) == NULL)
+    {
+      return nil;
+    }
+  if (unit == NSWeekCalendarUnit)
+    {
+      unit = NSCalendarUnitWeekOfYear;
+    }
+  found = _nextTime(cal, unit, value, [date timeIntervalSince1970],
+    (int32_t)my->firstWeekday, options, &result);
+  ucal_close(cal);
+
+  return found ? [NSDate dateWithTimeIntervalSince1970: result] : nil;
+#else
+  return nil;
+#endif
 }
 
 - (void) getEra: (NSInteger*)eraValuePointer

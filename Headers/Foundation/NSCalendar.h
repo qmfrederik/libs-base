@@ -63,7 +63,8 @@ GS_EXPORT NSString *const NSCalendarIdentifierIslamicUmmAlQura;
 #endif
 
 // NSCalendarOptions enum
-// These values are currently NOT supported in this NSCalendar implementation.
+// Only -nextDateAfterDate:matchingUnit:value:options: supports the
+// NSCalendarSearchBackwards and NSCalendarMatch... values.
 #if OS_API_VERSION(MAC_OS_X_VERSION_10_9, GS_API_LATEST)
 typedef NSUInteger NSCalendarOptions;
 enum
@@ -474,6 +475,16 @@ yearForWeekOfYear: (NSInteger *)yearValuePointer
                         value: (NSInteger)value
                        toDate: (NSDate *)date
                       options: (NSCalendarOptions)options;
+
+/** Returns the first date after date at which unit has the given value and
+ * the smaller units are at their start, or nil if there is none.  The options
+ * are NSCalendarSearchBackwards and those which say what to do when that time
+ * does not exist or happens twice; NSCalendarMatchNextTime is the default.
+ */
+- (NSDate *) nextDateAfterDate: (NSDate *)date
+                  matchingUnit: (NSCalendarUnit)unit
+                         value: (NSInteger)value
+                       options: (NSCalendarOptions)options;
 #endif
 
 @end
