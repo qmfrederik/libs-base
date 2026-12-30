@@ -52,6 +52,8 @@
 #import "GNUstepBase/Unicode.h"
 #import "Foundation/NSScanner.h"
 #import "Foundation/NSException.h"
+#import "Foundation/NSDictionary.h"
+#import "Foundation/NSLocale.h"
 #import "Foundation/NSUserDefaults.h"
 
 #import "GSPThread.h"
@@ -81,12 +83,11 @@ static NSCharacterSet	*defaultSkipSet;
 static SEL		memSel;
 static NSStringEncoding internalEncoding = NSISOLatin1StringEncoding;
 
-/* Table of binary powers of 10 represented by bits in a byte.
- * Used to convert decimal integer exponents to doubles.
+/* The longest possible decimal expansion of a value half way between two
+ * doubles has 767 significant digits, so keeping 800 digits (and noting
+ * whether any non-zero digit was dropped) is enough for correct rounding.
  */
-static double powersOf10[] = {
-  1.0e1, 1.0e2, 1.0e4, 1.0e8, 1.0e16, 1.0e32, 1.0e64, 1.0e128, 1.0e256
-};
+#define	GS_DOUBLE_DIGITS	800
 
 static inline unichar myGetC(unsigned char c)
 {
@@ -886,10 +887,13 @@ typedef GSString	*ivars;
     }
 
   /* NSDecimalFromString honours the locale's decimal separator but does not
-   * handle an exponent, which is applied separately below. */
+   * handle an exponent, which is applied separately below.  Pass it the
+   * separator in the form it expects, as _locale may be an NSLocale. */
   NSDecimalFromString(&d,
     [_string substringWithRange: NSMakeRange(start, _scanLocation - start)],
-    _locale);
+    (nil == _locale) ? nil : [NSDictionary dictionaryWithObject:
+      [NSString stringWithCharacters: &_decimal length: 1]
+      forKey: NSDecimalSeparator]);
 
   /* Optional exponent: 'e' or 'E', an optional sign, then decimal digits */
   if (_scanLocation < myLength()
@@ -938,29 +942,25 @@ typedef GSString	*ivars;
  * placing it in <em>doubleValue</em> if that is not null.
  * Returns YES if anything is scanned, NO otherwise.
  * <br/>
+ * The value is rounded in the same way as by strtod() in the C locale.
+ * <br/>
  * On overflow, HUGE_VAL or - HUGE_VAL is put into <em>doubleValue</em>
  * <br/>
  * On underflow, 0.0 is put into <em>doubleValue</em>
- * <br/>
- * Scans past any excess digits
  */
 - (BOOL) scanDouble: (double *)value
 {
   unichar	c = 0;
-  char          mantissa[20];
-  char		*ptr;
-  double        *d;
-  double        result;
-  double        e;
+  /* The digits, a sticky digit and the exponent.
+   */
+  char          buf[GS_DOUBLE_DIGITS + 24];
+  int           length = 0;
+  long long     scale = 0;	// Power of ten applying to the digits in buf
   int		exponent = 0;
   BOOL          negativeMantissa = NO;
   BOOL          negativeExponent = NO;
-  unsigned      shift = 0;
-  int           mantissaLength;
-  int           dotPos = -1;
-  int           ignored = 0;
-  int           hi = 0;
-  int           lo = 0;
+  BOOL          seenDot = NO;
+  BOOL          droppedNonZero = NO;
   BOOL		mantissaDigit = NO;
   unsigned int	saveScanLocation = _scanLocation;
 
@@ -993,16 +993,15 @@ typedef GSString	*ivars;
 
   /* Now we build up the mantissa digits.  Leading zeros are ignored, but
    * those after the decimal point are counted in order to adjust the
-   * exponent later.
-   * Excess digits are also ignored ... a double can only handle up to 18
-   * digits of precision.
+   * exponent later.  The decimal point is not copied into the buffer, so
+   * that strtod() does not depend on the C library's locale.
    */
-  for (mantissaLength = 0; _scanLocation < myLength(); _scanLocation++)
+  for (; _scanLocation < myLength(); _scanLocation++)
     {
       c = mySevenBit(_scanLocation);
       if (c < '0' || c > '9')
         {
-          if (dotPos >= 0)
+          if (seenDot)
             {
               break;    // Already found dot; must be end of mantissa
             }
@@ -1013,7 +1012,7 @@ typedef GSString	*ivars;
 	  if (_decimal == c
 	    || (_decimal > 127 && _decimal == myCharacter(_scanLocation)))
 	    {
-	      dotPos = mantissaLength + ignored;
+	      seenDot = YES;
 	    }
 	  else
 	    {
@@ -1023,20 +1022,31 @@ typedef GSString	*ivars;
       else
         {
 	  mantissaDigit = YES;
-	  if (0 == mantissaLength && '0' == c)
+	  if (0 == length && '0' == c)
 	    {
-	      if (dotPos >= 0)
+	      if (seenDot)
 		{
-		  shift++;	// Leading zero after decimal place
+		  scale--;	// Leading zero after decimal place
 		}
 	    }
-	  else if (mantissaLength < 19)
+	  else if (length < GS_DOUBLE_DIGITS)
 	    {
-	      mantissa[mantissaLength++] = c;
+	      buf[length++] = (char)c;
+	      if (seenDot)
+		{
+		  scale--;
+		}
 	    }
-	  else if (dotPos < 0)
+	  else
 	    {
-	      ignored++;	// Excess integer digit; still sets the magnitude
+	      if (c != '0')
+		{
+		  droppedNonZero = YES;
+		}
+	      if (NO == seenDot)
+		{
+		  scale++;	// Excess integer digit; still sets the magnitude
+		}
 	    }
         }
     }
@@ -1045,33 +1055,15 @@ typedef GSString	*ivars;
       _scanLocation = saveScanLocation;
       return NO;
     }
-  if (dotPos < 0)
+  if (droppedNonZero)
     {
-      dotPos = mantissaLength + ignored;
+      buf[length++] = '1';	// Sticky digit so that rounding is correct
+      scale--;
     }
-  if (mantissaLength > 18)
+  if (0 == length)
     {
-      /* Mantissa too long ... ignore excess.
-       */
-      mantissaLength = 18;
+      buf[length++] = '0';
     }
-  dotPos -= mantissaLength;
- 
-  /* Convert mantissa characters to a double value
-   */
-  for (ptr = mantissa; mantissaLength > 9; mantissaLength -= 1)
-    {
-      c = *ptr;
-      ptr += 1;
-      hi = hi * 10 + (c - '0');
-    }
-  for (; mantissaLength > 0; mantissaLength -= 1)
-    {
-      c = *ptr;
-      ptr += 1;
-      lo = lo * 10 + (c - '0');
-    }
-  result = (1.0e9 * hi) + lo;
 
   /* Scan the exponent (if any)
    */
@@ -1109,71 +1101,35 @@ typedef GSString	*ivars;
 	      while (_scanLocation < myLength()
 		&& (c = mySevenBit(_scanLocation)) >= '0' && c <= '9')
 		{
-		  exponent = exponent * 10 + (c - '0');
+		  if (exponent < 100000000)	// Avoid integer overflow
+		    {
+		      exponent = exponent * 10 + (c - '0');
+		    }
 		  _scanLocation++;
 		}
 	    }
 	}
     }
  
-  /* Add in the amount to shift the exponent depending on the position
-   * of the decimal point in the mantissa and check the adjusted sign
-   * of the exponent.
-   */
-  if (YES == negativeExponent)
-    {
-      exponent = dotPos - exponent;
-    }
-  else
-    {
-      exponent = dotPos + exponent;
-    }
-  exponent -= shift;
-  if (exponent < 0)
-    {
-      negativeExponent = YES;
-      exponent = -exponent;
-    }
-  else
-    {
-      negativeExponent = NO;
-    }
-  if (exponent > 511)
-    {
-      _scanLocation = saveScanLocation;
-      return NO;        // Maximum exponent exceeded
-    }
-
-  /* Convert the exponent to a double then apply it to the value from
-   * the mantissa.
-   */
-  e = 1.0;
-  for (d = powersOf10; exponent != 0; exponent >>= 1, d += 1)
-    {
-      if (exponent & 1)
-        {
-          e *= *d;
-        }
-    }
-  if (YES == negativeExponent)
-    {
-      result /= e;
-    }
-  else
-    {
-      result *= e;
-    }
-
   if (0 != value)
     {
-      if (YES == negativeMantissa)
-        {
-          *value = -result;
-        }
-      else
-        {
-          *value = result;
-        }
+      double	result;
+
+      scale += (YES == negativeExponent) ? -exponent : exponent;
+      /* With this many digits, anything beyond these limits overflows
+       * or underflows anyway.
+       */
+      if (scale > 100000)
+	{
+	  scale = 100000;
+	}
+      else if (scale < -100000)
+	{
+	  scale = -100000;
+	}
+      snprintf(buf + length, sizeof(buf) - length, "e%d", (int)scale);
+      result = strtod(buf, NULL);
+      *value = (YES == negativeMantissa) ? -result : result;
     }
   return YES;
 }
@@ -1529,6 +1485,12 @@ typedef GSString	*ivars;
       NSString	*pointString;
 
       pointString = [_locale objectForKey: NSDecimalSeparator];
+      if (nil == pointString)
+	{
+	  /* An NSLocale rather than a user defaults style dictionary.
+	   */
+	  pointString = [_locale objectForKey: NSLocaleDecimalSeparator];
+	}
       if ([pointString length] > 0)
 	_decimal = [pointString characterAtIndex: 0];
       else

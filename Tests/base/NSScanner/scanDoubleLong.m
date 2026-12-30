@@ -2,9 +2,10 @@
 #import "Testing.h"
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
-/* -scanDouble: keeps 18 significant digits of the mantissa and ignores the
-   rest.  Integer digits it ignored must still count towards the magnitude. */
+/* -scanDouble: rounds like strtod, and integer digits beyond its precision
+   still count towards the magnitude. */
 
 static BOOL
 matchesStrtod(const char *text)
@@ -25,8 +26,70 @@ matchesStrtod(const char *text)
   return [sc isAtEnd];
 }
 
+static BOOL
+matchesExactly(const char *text)
+{
+  NSString	*s = [NSString stringWithUTF8String: text];
+  NSScanner	*sc = [NSScanner scannerWithString: s];
+  double	scanned = 0.0;
+  double	expected = strtod(text, NULL);
+
+  return [sc scanDouble: &scanned] && [sc isAtEnd]
+    && memcmp(&scanned, &expected, sizeof(double)) == 0;
+}
+
 int main(void)
 {
+  START_SET("NSScanner scanDouble: rounding")
+  /* 2^53 + 1 lies exactly half way between two doubles, so a non-zero digit
+   * far to the right must make it round up.
+   */
+  NSMutableString	*half;
+  NSScanner		*sc;
+  double		d = 0.0;
+  double		e = 0.0;
+  int			i;
+
+  PASS(matchesExactly("2.2250738585072014e-308"), "smallest normal double")
+  PASS(matchesExactly("4.9406564584124654e-324"), "smallest denormal")
+  PASS(matchesExactly("1.715373926431966e+178"), "large exponent")
+  PASS(matchesExactly("1.0715660391465826e-75"), "small exponent")
+  PASS(matchesExactly("-1.3475090132806154e-197"), "negative value")
+  PASS(matchesExactly("9007199254740993"), "half way rounds to even")
+  PASS(matchesExactly("9007199254740993.00000000000000000001"),
+    "digit after half way rounds up")
+
+  half = [NSMutableString stringWithString: @"9007199254740993."];
+  for (i = 0; i < 1000; i++)
+    {
+      [half appendString: @"0"];
+    }
+  [half appendString: @"1"];
+  sc = [NSScanner scannerWithString: half];
+  PASS([sc scanDouble: &d] && [sc isAtEnd] && d == 9007199254740994.0,
+    "a digit far after half way still rounds up")
+
+  sc = [NSScanner scannerWithString: @"1e99999999999 -1e-99999999999"];
+  PASS([sc scanDouble: &d] && [sc scanDouble: &e] && [sc isAtEnd]
+    && d == HUGE_VAL && e == 0.0,
+    "out of range values give HUGE_VAL and zero")
+
+  sc = [NSScanner scannerWithString: @"3,5"];
+  [sc setLocale: (id)[[[NSLocale alloc]
+    initWithLocaleIdentifier: @"de_DE"] autorelease]];
+  PASS([sc scanDouble: &d] && d == 3.5,
+    "scanDouble: uses the decimal separator of an NSLocale")
+
+  [sc setScanLocation: 0];
+  {
+    NSDecimal	dec;
+
+    PASS([sc scanDecimal: &dec] && [sc isAtEnd]
+      && [[NSDecimalNumber decimalNumberWithDecimal: dec] doubleValue] == 3.5,
+      "scanDecimal: uses the decimal separator of an NSLocale")
+  }
+  END_SET("NSScanner scanDouble: rounding")
+
   START_SET("NSScanner scanDouble: long mantissas")
   NSScanner		*sc;
   double		d = 0.0;
