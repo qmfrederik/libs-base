@@ -15,10 +15,9 @@
  * separator localisation that ICU provides for a few representative
  * locales.
  *
- * Note: a default NSNumberFormatter has maximumFractionDigits == 0 (see
- * -init), so the decimal-style tests below use an integer value to avoid
- * depending on that default; the format-string tests set the fraction
- * digit count explicitly via the format.
+ * Note: a default NSNumberFormatter has maximumFractionDigits == 0; the
+ * format-string tests set the fraction digit count explicitly via the
+ * format.
  *
  * The French grouping separator is a space character, but *which* space
  * depends on the CLDR version bundled with the platform's ICU: CLDR 34
@@ -165,6 +164,29 @@ int main()
     [fmt setFormat: @"#,##0.00"];
     PASS_EQUAL([fmt stringForObjectValue: num], @"1.234,50",
       "de_DE '#,##0.00' groups with '.' and uses ','")
+
+    /* --- the number style supplies its own fraction digits ------------- */
+
+    fmt = formatterForLocale(@"en_US");
+    PASS([fmt maximumFractionDigits] == 0,
+      "a formatter without a style has no fraction digits")
+    [fmt setNumberStyle: NSNumberFormatterDecimalStyle];
+    PASS([fmt maximumFractionDigits] == 3,
+      "decimal style has three fraction digits")
+    PASS_EQUAL([fmt stringFromNumber: [NSNumber numberWithDouble: 1.5]],
+      @"1.5", "decimal style keeps the fraction")
+    PASS_EQUAL([fmt stringFromNumber:
+      [NSNumber numberWithDouble: 1234567.8915]], @"1,234,567.892",
+      "decimal style rounds to three fraction digits")
+    [fmt setNumberStyle: NSNumberFormatterNoStyle];
+    PASS_EQUAL([fmt stringFromNumber: [NSNumber numberWithDouble: 1.75]],
+      @"2", "going back to no style drops the fraction")
+
+    fmt = formatterForLocale(@"en_US");
+    [fmt setMaximumFractionDigits: 1];
+    [fmt setNumberStyle: NSNumberFormatterDecimalStyle];
+    PASS_EQUAL([fmt stringFromNumber: [NSNumber numberWithDouble: 1.25]],
+      @"1.2", "explicit fraction digits survive a change of style")
 
   END_SET("NSNumberFormatter locales")
 

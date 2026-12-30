@@ -299,12 +299,13 @@ GS_PRIVATE_INTERNAL(NSNumberFormatter)
     && key < sizeof(_attributes) / sizeof(*_attributes),
     NSInvalidArgumentException);
 #if GS_USE_ICU == 1
-  if (_attributes[key] <= 0)
-    {
-      _attributes[key] = unum_getAttribute (_formatter, key);
-    }
-#endif
+  /* Only explicitly set values are kept in _attributes (they are re-applied
+   * when the ICU formatter is recreated), so don't cache what we read here.
+   */
+  return unum_getAttribute (_formatter, key);
+#else
   return _attributes[key];
+#endif
 }
 
 - (BOOL) boolForKey: (int)key
@@ -841,9 +842,6 @@ static NSUInteger _defaultBehavior = NSNumberFormatterBehavior10_4;
 	  return nil;
 	}
 #endif
-      
-      [self setMaximumFractionDigits: 0];
-      DESTROY(internal->_settings);
     }  
   return self;
 }
@@ -2513,6 +2511,15 @@ static NSUInteger _defaultBehavior = NSNumberFormatterBehavior10_4;
 	  unum_setTextAttribute
 	    (internal->_formatter, idx, buffer, length, &err);
 	}
+    }
+
+  /* Without a style there are no fraction digits (unless explicitly set
+   * below); the other styles keep the defaults of the locale.
+   */
+  if (NSNumberFormatterNoStyle == internal->_style
+    && internal->_formatter != NULL)
+    {
+      unum_setAttribute (internal->_formatter, UNUM_MAX_FRACTION_DIGITS, 0);
     }
 
   for (idx = 0; idx < MAX_ATTRIBUTES; ++idx)
