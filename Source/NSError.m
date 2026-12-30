@@ -87,6 +87,27 @@
     [self domain], (long long)[self code]];
 }
 
+/* The description used when the userInfo does not supply one.
+ */
+- (NSString*) _generic
+{
+  if ([[self domain] isEqualToString: NSPOSIXErrorDomain])
+    {
+      const char	*text = strerror((int)[self code]);
+
+      if (text != 0)
+	{
+	  return [NSString stringWithFormat:
+	    @"The operation couldn't be completed. %@",
+	    [NSString stringWithCString: text
+			       encoding: [NSString defaultCStringEncoding]]];
+	}
+    }
+  return [NSString stringWithFormat:
+    @"The operation couldn't be completed. (%@ error %lld.)",
+    [self domain], (long long)[self code]];
+}
+
 - (NSString*) description
 {
   NSMutableString	*m = [NSMutableString stringWithCapacity: 200];
@@ -95,7 +116,7 @@
   NSString		*fallback = [self _fallback];
 
   [m appendString: fallback];
-  if (NO == [fallback isEqual: loc])
+  if (NO == [fallback isEqual: loc] && NO == [[self _generic] isEqual: loc])
     {
       [m appendFormat: @" \"%@\"", loc];
     }
@@ -227,7 +248,7 @@
 	}
       else
         {
-          s = [self _fallback];
+          s = [self _generic];
         }
     }
   return s;

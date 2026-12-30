@@ -8,6 +8,8 @@
 
 #import <Foundation/Foundation.h>
 #import "ObjectTesting.h"
+#include <errno.h>
+#include <string.h>
 
 int main(void)
 {
@@ -62,10 +64,19 @@ int main(void)
       "localizedRecoveryOptions returns the options array");
 
     e = [NSError errorWithDomain: @"MyDomain" code: 42 userInfo: nil];
-    PASS_EQUAL([e localizedDescription], @"Error Domain=MyDomain Code=42",
-      "localizedDescription falls back to the domain and code");
+    PASS_EQUAL([e localizedDescription],
+      @"The operation couldn't be completed. (MyDomain error 42.)",
+      "localizedDescription falls back to a readable generic description");
+    PASS_EQUAL([e description], @"Error Domain=MyDomain Code=42",
+      "description still holds just the domain and code");
     PASS([e localizedFailureReason] == nil,
       "localizedFailureReason is nil when the key is absent");
+
+    e = [NSError errorWithDomain: NSPOSIXErrorDomain code: ENOENT userInfo: nil];
+    PASS_EQUAL([e localizedDescription],
+      ([NSString stringWithFormat: @"The operation couldn't be completed. %s",
+      strerror(ENOENT)]),
+      "a POSIX error is described using the system message");
   END_SET("NSError localized values")
 
   START_SET("NSError copying and coding")
