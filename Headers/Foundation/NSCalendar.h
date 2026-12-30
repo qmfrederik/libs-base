@@ -150,7 +150,7 @@ typedef NS_ENUM(NSInteger, NSDateComponentEnum)
 
 
 GS_EXPORT_CLASS
-@interface NSDateComponents : NSObject <NSCopying>
+@interface NSDateComponents : NSObject <NSCoding, NSCopying>
 {
 @private
   void  *_NSDateComponentsInternal;

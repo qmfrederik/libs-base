@@ -3,6 +3,8 @@
 #import <Foundation/NSCalendar.h>
 #import <Foundation/NSDate.h>
 #import <Foundation/NSTimeZone.h>
+#import <Foundation/NSArchiver.h>
+#import <Foundation/NSKeyedArchiver.h>
 
 int main()
 {
@@ -146,6 +148,42 @@ int main()
 	  "-[NSDateComponents date] uses the attached calendar");
       }
   END_SET("date through a Gregorian calendar")
+
+  START_SET("archiving")
+    NSDateComponents	*dc = [[NSDateComponents new] autorelease];
+    NSDateComponents	*r;
+
+    [dc setEra: 1];
+    [dc setYear: 2001];
+    [dc setMonth: 2];
+    [dc setDay: 3];
+    [dc setHour: 4];
+    [dc setMinute: 5];
+    [dc setSecond: 6];
+    [dc setNanosecond: 7];
+    [dc setWeekday: 3];
+    [dc setWeekOfYear: 9];
+    [dc setYearForWeekOfYear: 2000];
+    [dc setLeapMonth: YES];
+    /* quarter, weekdayOrdinal and weekOfMonth are left undefined */
+
+    r = [NSKeyedUnarchiver unarchiveObjectWithData:
+      [NSKeyedArchiver archivedDataWithRootObject: dc]];
+    PASS_EQUAL(r, dc, "keyed archiving keeps the components");
+
+    r = [NSUnarchiver unarchiveObjectWithData:
+      [NSArchiver archivedDataWithRootObject: dc]];
+    PASS_EQUAL(r, dc, "non-keyed archiving keeps the components");
+
+    [dc setCalendar: [[[NSCalendar alloc] initWithCalendarIdentifier:
+      NSCalendarIdentifierGregorian] autorelease]];
+    [dc setTimeZone: [NSTimeZone timeZoneForSecondsFromGMT: 3600]];
+    r = [NSKeyedUnarchiver unarchiveObjectWithData:
+      [NSKeyedArchiver archivedDataWithRootObject: dc]];
+    PASS_EQUAL([[r calendar] calendarIdentifier],
+      NSCalendarIdentifierGregorian, "the calendar is archived");
+    PASS_EQUAL([r timeZone], [dc timeZone], "the time zone is archived");
+  END_SET("archiving")
 
   [arp release]; arp = nil;
   return 0;

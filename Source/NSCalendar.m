@@ -1631,6 +1631,102 @@ typedef struct {
 
 #define my ((DateComp*)_NSDateComponentsInternal)
 
+/* The integer components and the keys under which they are archived.
+ */
+static const struct {
+  NSCalendarUnit	unit;
+  NSString		*key;
+} coded[] = {
+  { NSCalendarUnitEra, @"NS.era" },
+  { NSCalendarUnitYear, @"NS.year" },
+  { NSCalendarUnitQuarter, @"NS.quarter" },
+  { NSCalendarUnitMonth, @"NS.month" },
+  { NSCalendarUnitDay, @"NS.day" },
+  { NSCalendarUnitHour, @"NS.hour" },
+  { NSCalendarUnitMinute, @"NS.minute" },
+  { NSCalendarUnitSecond, @"NS.second" },
+  { NSCalendarUnitNanosecond, @"NS.nanosec" },
+  { NSCalendarUnitWeekOfYear, @"NS.weekOfYear" },
+  { NSCalendarUnitWeekOfMonth, @"NS.weekOfMonth" },
+  { NSCalendarUnitYearForWeekOfYear, @"NS.yearForWOY" },
+  { NSCalendarUnitWeekday, @"NS.weekday" },
+  { NSCalendarUnitWeekdayOrdinal, @"NS.weekdayOrdinal" }
+};
+
+- (void) encodeWithCoder: (NSCoder*)aCoder
+{
+  unsigned	i;
+
+  if ([aCoder allowsKeyedCoding])
+    {
+      for (i = 0; i < sizeof(coded) / sizeof(*coded); i++)
+	{
+	  NSInteger	v = [self valueForComponent: coded[i].unit];
+
+	  /* Undefined components are omitted, as the value used to mark
+	   * them differs between 32bit and 64bit systems.
+	   */
+	  if (v != NSDateComponentUndefined)
+	    {
+	      [aCoder encodeInteger: v forKey: coded[i].key];
+	    }
+	}
+      [aCoder encodeBool: my->leapMonth forKey: @"NS.leapMonth"];
+      [aCoder encodeObject: my->cal forKey: @"NS.calendar"];
+      [aCoder encodeObject: my->tz forKey: @"NS.timezone"];
+    }
+  else
+    {
+      for (i = 0; i < sizeof(coded) / sizeof(*coded); i++)
+	{
+	  NSInteger	v = [self valueForComponent: coded[i].unit];
+
+	  [aCoder encodeValueOfObjCType: @encode(NSInteger) at: &v];
+	}
+      [aCoder encodeValueOfObjCType: @encode(BOOL) at: &my->leapMonth];
+      [aCoder encodeObject: my->cal];
+      [aCoder encodeObject: my->tz];
+    }
+}
+
+- (id) initWithCoder: (NSCoder*)aCoder
+{
+  unsigned	i;
+
+  if (nil == (self = [self init]))
+    {
+      return nil;
+    }
+  if ([aCoder allowsKeyedCoding])
+    {
+      for (i = 0; i < sizeof(coded) / sizeof(*coded); i++)
+	{
+	  if ([aCoder containsValueForKey: coded[i].key])
+	    {
+	      [self setValue: [aCoder decodeIntegerForKey: coded[i].key]
+		forComponent: coded[i].unit];
+	    }
+	}
+      my->leapMonth = [aCoder decodeBoolForKey: @"NS.leapMonth"];
+      [self setCalendar: [aCoder decodeObjectForKey: @"NS.calendar"]];
+      [self setTimeZone: [aCoder decodeObjectForKey: @"NS.timezone"]];
+    }
+  else
+    {
+      for (i = 0; i < sizeof(coded) / sizeof(*coded); i++)
+	{
+	  NSInteger	v;
+
+	  [aCoder decodeValueOfObjCType: @encode(NSInteger) at: &v];
+	  [self setValue: v forComponent: coded[i].unit];
+	}
+      [aCoder decodeValueOfObjCType: @encode(BOOL) at: &my->leapMonth];
+      [self setCalendar: [aCoder decodeObject]];
+      [self setTimeZone: [aCoder decodeObject]];
+    }
+  return self;
+}
+
 - (void) dealloc
 {
   if (0 != _NSDateComponentsInternal)
