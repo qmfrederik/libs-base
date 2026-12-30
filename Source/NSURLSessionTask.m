@@ -180,6 +180,12 @@ static NSString *taskTemporaryFileHandleKey = @"tempFileHandle";
 static NSString *taskInputStreamKey = @"inputStream";
 static NSString *taskUploadData = @"uploadData";
 
+static NSCharacterSet *
+lineBreaks(void)
+{
+  return [NSCharacterSet characterSetWithCharactersInString: @"\r\n"];
+}
+
 /* Translate WinSock2 Error Codes */
 #ifdef _WIN32
 static inline NSInteger
@@ -1900,11 +1906,15 @@ combineFragments(NSArray *fragments)
 	(curl_off_t)-1);
     }
 
-  /* Configure HTTP method and URL */
+  /* Configure HTTP method and URL.  A line break in the method would add
+   * lines to the request.
+   */
   curl_easy_setopt(
     internal->_easyHandle,
     CURLOPT_CUSTOMREQUEST,
-    [[internal->_originalRequest HTTPMethod] UTF8String]);
+    [[[[internal->_originalRequest HTTPMethod]
+      componentsSeparatedByCharactersInSet: lineBreaks()]
+      componentsJoinedByString: @""] UTF8String]);
 
   curl_easy_setopt(
     internal->_easyHandle,
@@ -2054,6 +2064,15 @@ combineFragments(NSArray *fragments)
 	    id 		object = [requestHeaders objectForKey: key];
 
       headerLine = [NSString stringWithFormat: @"%@: %@", key, object];
+
+      /* libcurl sends the line as it is, so a line break would add
+       * another header.
+       */
+      if ([headerLine rangeOfCharacterFromSet: lineBreaks()].length > 0)
+	{
+	  NSLog(@"NSURLSession: ignoring header field containing a line break");
+	  continue;
+	}
 
       /* We have removed all reserved headers in NSURLRequest */
       internal->_headerList = curl_slist_append(internal->_headerList,
