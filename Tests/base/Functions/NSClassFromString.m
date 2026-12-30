@@ -25,6 +25,7 @@ main(void)
 {
   START_SET("NSClassFromString")
     unichar	nul[] = { 'N', 'S', 'O', 'b', 'j', 'e', 'c', 't', 0, 'x' };
+    NSMutableData	*data;
     NSString	*name;
     Class	c;
 
@@ -43,9 +44,10 @@ main(void)
     PASS(lookUp(@"Test\u00e9Class") == c, "finds a class with a non-ASCII name")
 
     /* Larger than the stack of any thread. */
-    name = [@"" stringByPaddingToLength: 16 * 1024 * 1024
-			     withString: @"a"
-			startingAtIndex: 0];
+    data = [NSMutableData dataWithLength: 16 * 1024 * 1024];
+    memset([data mutableBytes], 'a', [data length]);
+    name = [[[NSString alloc] initWithData: data
+				  encoding: NSASCIIStringEncoding] autorelease];
     PASS(lookUp(name) == Nil, "returns Nil for a very long name")
   END_SET("NSClassFromString")
   return 0;

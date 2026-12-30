@@ -63,6 +63,10 @@ int main()
                                withString:@"xy" 
 			  startingAtIndex:1] isEqual:@"helloyxy"],
        "'hello' stringByPaddingToLength:8 withString:'xy' startingAtIndex:0 == 'helloyxy'");
+  PASS_EQUAL([@"ab" stringByPaddingToLength: 14
+				 withString: @"xyz"
+			    startingAtIndex: 1],
+    @"abyzxyzxyzxyzx", "a pad string is repeated many times after its offset")
    
   LEAVE_POOL
   return 0;

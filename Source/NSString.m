@@ -5856,28 +5856,19 @@ static NSFileManager *fm = nil;
 	      [m appendString: [padString substringWithRange: r]];
 	      length -= r.length;
 	    }
-	  /*
-	   * In case we have to append a small string lots of times,
-	   * we cache the method impllementation to do it.
-	   */
-	  if (length >= padLength)
-	    {
-	      void	(*appImp)(NSMutableString*, SEL, NSString*);
-	      SEL	appSel;
-
-	      appSel = @selector(appendString:);
-	      appImp = (void (*)(NSMutableString*, SEL, NSString*))
-		[m methodForSelector: appSel];
-	      while (length >= padLength)
-		{
-		  (*appImp)(m, appSel, padString);
-		  length -= padLength;
-		}
-	    }
 	  if (length > 0)
 	    {
-	      [m appendString:
-		[padString substringWithRange: NSMakeRange(0, length)]];
+	      NSMutableString	*pad = [padString mutableCopy];
+
+	      /* Doubling needs few appends, where appending a short pad string
+	       * many times would use far more memory than the result.
+	       */
+	      while ([pad length] < length)
+		{
+		  [pad appendString: pad];
+		}
+	      [m appendString: [pad substringToIndex: length]];
+	      RELEASE(pad);
 	    }
 	  return AUTORELEASE(m);
 	}
