@@ -36,6 +36,35 @@ GS_PRIVATE_INTERNAL(NSXMLDocument)
 //#import <Foundation/NSXMLParser.h>
 #import "Foundation/NSError.h"
 
+/* Whether the DTD of the document declares entities, and none of them has
+ * its text in another file.
+ */
+static BOOL
+declaresOnlyInternalEntities(xmlDocPtr doc)
+{
+  BOOL		found = NO;
+  xmlNodePtr	node;
+
+  if (doc != NULL && doc->intSubset != NULL)
+    {
+      for (node = doc->intSubset->children; node != NULL; node = node->next)
+	{
+	  if (XML_ENTITY_DECL == node->type)
+	    {
+	      xmlEntityPtr	entity = (xmlEntityPtr)node;
+
+	      if (XML_EXTERNAL_GENERAL_PARSED_ENTITY == entity->etype
+		|| XML_EXTERNAL_PARAMETER_ENTITY == entity->etype)
+		{
+		  return NO;
+		}
+	      found = YES;
+	    }
+	}
+    }
+  return found;
+}
+
 @implementation	NSXMLDocument
 
 + (Class) replacementClassForClass: (Class)cls
@@ -126,10 +155,6 @@ GS_PRIVATE_INTERNAL(NSXMLDocument)
           xmlOptions |= XML_PARSE_NOBLANKS;
           //xmlKeepBlanksDefault(0);
         }
-      if (mask & NSXMLNodeLoadExternalEntitiesNever)
-        {
-          xmlOptions |= XML_PARSE_NOENT;
-        }
       if (!(mask & NSXMLNodeLoadExternalEntitiesAlways))
         {
           xmlOptions |= XML_PARSE_NONET;
@@ -137,6 +162,18 @@ GS_PRIVATE_INTERNAL(NSXMLDocument)
 
       doc = xmlReadMemory([data bytes], [data length], 
                           url, encoding, xmlOptions);
+
+      /* XML_PARSE_NOENT substitutes entities, but also makes libxml2 load
+       * external ones.  When those must never be loaded, only ask for
+       * substitution if the first parse found no declaration of one.
+       */
+      if ((mask & NSXMLNodeLoadExternalEntitiesNever)
+	&& declaresOnlyInternalEntities(doc))
+	{
+	  xmlFreeDoc(doc);
+	  doc = xmlReadMemory([data bytes], [data length],
+	    url, encoding, xmlOptions | XML_PARSE_NOENT);
+	}
       if (doc == NULL)
 	{
           DESTROY(self);
