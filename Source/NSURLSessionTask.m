@@ -604,8 +604,9 @@ header_callback(char *ptr, size_t size, size_t nitems, void *userdata)
 
               /* baseURL is only used, if location is a relative reference */
               redirectURL = [NSURL URLWithString: location relativeToURL: url];
-              newRequest = AUTORELEASE([[task originalRequest] mutableCopy]);
+              newRequest = AUTORELEASE([[task currentRequest] mutableCopy]);
               [newRequest setURL: redirectURL];
+              [newRequest _useRedirectStatus: statusCode];
 
               NSDebugLLog(
                 GS_NSURLSESSION_DEBUG_KEY,
@@ -682,6 +683,7 @@ header_callback(char *ptr, size_t size, size_t nitems, void *userdata)
                   [task _setCountOfBytesExpectedToSend: 0];
 
                   [task _setCurrentRequest: newRequest];
+                  [task _useMethodOfRequest: newRequest];
 
                   /* Re-add handle to session */
                   [session _addHandle: handle];
@@ -713,6 +715,18 @@ header_callback(char *ptr, size_t size, size_t nitems, void *userdata)
               return 0;
             }
         }
+      else if (statusCode >= 300 && statusCode < 400
+	&& nil != [headerFields objectForKey: @"Location"])
+	{
+	  /* libcurl follows this redirect itself, but keeps the method
+	   * we gave it unless told otherwise.
+	   */
+	  NSMutableURLRequest	*newRequest;
+
+	  newRequest = AUTORELEASE([[task originalRequest] mutableCopy]);
+	  [newRequest _useRedirectStatus: statusCode];
+	  [task _useMethodOfRequest: newRequest];
+	}
 
       [headerFields removeAllObjects];
 
@@ -1257,6 +1271,7 @@ write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
       [self _setCountOfBytesExpectedToSend: 0];
 
       [self _setCurrentRequest: userRequest];
+      [self _useMethodOfRequest: userRequest];
 
       /* Update URL in easy handle */
       curl_easy_setopt(internal->_easyHandle, CURLOPT_URL,
@@ -1578,6 +1593,36 @@ combineFragments(NSArray *fragments)
  
   DESTROY(internal->_session);
 } /* _transferFinishedWithCode */
+
+/* If a redirect has turned the request into a GET, make the easy handle
+ * send one, without a body.
+ */
+- (void) _useMethodOfRequest: (NSURLRequest *)request
+{
+  struct curl_slist	*headerList = NULL;
+  struct curl_slist	*item;
+
+  if (NO == [[request HTTPMethod] isEqualToString: @"GET"]
+    || [[internal->_originalRequest HTTPMethod] isEqualToString: @"GET"])
+    {
+      return;
+    }
+  curl_easy_setopt(internal->_easyHandle, CURLOPT_CUSTOMREQUEST, NULL);
+  curl_easy_setopt(internal->_easyHandle, CURLOPT_HTTPGET, 1L);
+
+  /* The headers describing the body go with it. */
+  for (item = internal->_headerList; item != NULL; item = item->next)
+    {
+      if (!curl_strnequal(item->data, "Content-Type:", 13)
+	&& !curl_strnequal(item->data, "Content-Length:", 15))
+	{
+	  headerList = curl_slist_append(headerList, item->data);
+	}
+    }
+  curl_easy_setopt(internal->_easyHandle, CURLOPT_HTTPHEADER, headerList);
+  curl_slist_free_all(internal->_headerList);
+  internal->_headerList = headerList;
+} /* _useMethodOfRequest */
 
 /* Called in header_callback */
 - (void) _setCookiesFromHeaders: (NSDictionary *)headers

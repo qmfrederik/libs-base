@@ -1311,6 +1311,7 @@ typedef struct {
 
 		  r = AUTORELEASE([this->request mutableCopy]);
 		  [r setURL: url];
+		  [r _useRedirectStatus: _statusCode];
 		  [this->client URLProtocol: self
 		     wasRedirectedToRequest: r
 			   redirectResponse: _response];

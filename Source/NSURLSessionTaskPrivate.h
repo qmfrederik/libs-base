@@ -82,6 +82,7 @@
 
 -(void)_setResponse: (NSURLResponse *)response;
 -(void)_setCookiesFromHeaders: (NSDictionary *)headers;
+-(void)_useMethodOfRequest: (NSURLRequest *)request;
 
 -(void)_setCountOfBytesSent: (int64_t)count;
 -(void)_setCountOfBytesReceived: (int64_t)count;

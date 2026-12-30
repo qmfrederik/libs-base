@@ -504,6 +504,37 @@ static NSSet	*tlsKeys = nil;
 
 @end
 
+@implementation	NSMutableURLRequest (Private)
+
+- (void) _useRedirectStatus: (NSInteger)status
+{
+  NSString	*method = [self HTTPMethod];
+  BOOL		useGet = NO;
+
+  /* As browsers and macOS do, 303 turns any request into a GET (other than
+   * HEAD), while 301 and 302 only do so for a POST.
+   */
+  if (303 == status)
+    {
+      useGet = ![method isEqualToString: @"GET"]
+	&& ![method isEqualToString: @"HEAD"];
+    }
+  else if (301 == status || 302 == status)
+    {
+      useGet = [method isEqualToString: @"POST"];
+    }
+  if (useGet)
+    {
+      [self setHTTPMethod: @"GET"];
+      [self setHTTPBody: nil];
+      [self setHTTPBodyStream: nil];
+      [self setValue: nil forHTTPHeaderField: @"Content-Type"];
+      [self setValue: nil forHTTPHeaderField: @"Content-Length"];
+    }
+}
+
+@end
+
 @implementation	NSURLRequest (Private)
 
 - (BOOL) _debug

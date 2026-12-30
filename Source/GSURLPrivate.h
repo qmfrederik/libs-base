@@ -68,6 +68,14 @@
 @end
 
 
+@interface	NSMutableURLRequest (Private)
+/* Changes the method and body as required to follow a redirect which was
+ * answered with the status code.
+ */
+- (void) _useRedirectStatus: (NSInteger)status;
+@end
+
+
 @interface	NSURLResponse (Private)
 - (void) _setHeaders: (id)headers;
 - (void) _setStatusCode: (NSInteger)code text: (NSString*)text;
