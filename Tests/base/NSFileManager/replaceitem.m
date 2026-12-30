@@ -1,6 +1,22 @@
 #import <Foundation/Foundation.h>
 #import "Testing.h"
 
+/* The documented values of the NSFileManagerItemReplacementOptions, and a
+ * declaration of the method, so that this test also builds (and fails) with
+ * a library which lacks them.
+ */
+#define	USE_NEW_METADATA	(1UL << 0)
+#define	KEEP_BACKUP		(1UL << 1)
+
+@interface NSFileManager (ReplaceItemTest)
+- (BOOL) replaceItemAtURL: (NSURL*)originalItemURL
+            withItemAtURL: (NSURL*)newItemURL
+           backupItemName: (NSString*)backupItemName
+                  options: (NSUInteger)options
+         resultingItemURL: (NSURL**)resultingURL
+                    error: (NSError**)error;
+@end
+
 static NSString	*root;
 
 static NSString *
@@ -97,8 +113,7 @@ main()
   attr = [NSDictionary dictionaryWithObject: [NSNumber numberWithInt: 0640]
 				     forKey: NSFilePosixPermissions];
   [mgr setAttributes: attr ofItemAtPath: path(@"replacement") error: NULL];
-  replace(@"original", @"replacement", nil,
-    NSFileManagerItemReplacementUsingNewMetadataOnly, NULL);
+  replace(@"original", @"replacement", nil, USE_NEW_METADATA, NULL);
   PASS(permissions(@"original") == 0640,
     "NSFileManagerItemReplacementUsingNewMetadataOnly uses new permissions")
 #endif
@@ -106,8 +121,7 @@ main()
   put(@"original", @"old");
   put(@"replacement", @"new");
   put(@"backup", @"stale");
-  ok = replace(@"original", @"replacement", @"backup",
-    NSFileManagerItemReplacementWithoutDeletingBackupItem, &error);
+  ok = replace(@"original", @"replacement", @"backup", KEEP_BACKUP, &error);
   PASS(ok && [get(@"original") isEqual: @"new"]
     && [get(@"backup") isEqual: @"old"],
     "the backup can be kept, replacing an existing item")
