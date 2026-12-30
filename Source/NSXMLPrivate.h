@@ -182,6 +182,7 @@ union\
   id              	objectValue; \
   NSMutableArray 	*subNodes; \
   xmlDoc		*detached; \
+  id			owner; \
 
 
 /* When using the non-fragile ABI, the instance variables are exposed to the

@@ -44,6 +44,53 @@ gsUpdateNsDoc(xmlNsPtr ns, xmlDocPtr doc)
 #endif
 }
 
+/* The children of an entity reference are the declaration of the entity, and
+ * those of the declaration are its parsed content.  Neither has children of
+ * its own as far as the tree of NSXMLNode objects is concerned.
+ */
+static BOOL
+isEntityNode(xmlNodePtr node)
+{
+  return (node->type == XML_ENTITY_REF_NODE
+    || node->type == XML_ENTITY_DECL) ? YES : NO;
+}
+
+/* A DTD or one of the declarations in it.
+ */
+static BOOL
+isDeclaration(xmlNodePtr node)
+{
+  return (node->type == XML_DTD_NODE
+    || node->type == XML_ELEMENT_DECL
+    || node->type == XML_ATTRIBUTE_DECL
+    || node->type == XML_ENTITY_DECL) ? YES : NO;
+}
+
+/* Stop the entity references in a list of nodes pointing to declarations.
+ * The value of a reference is still found by its name.
+ */
+static void
+forgetDeclarations(xmlNodePtr node)
+{
+  for (; node != NULL; node = node->next)
+    {
+      if (node->type == XML_ENTITY_REF_NODE)
+        {
+          node->children = node->last = NULL;
+        }
+      else if (node->type == XML_ELEMENT_NODE)
+        {
+          xmlAttrPtr	attr;
+
+          for (attr = node->properties; attr != NULL; attr = attr->next)
+            {
+              forgetDeclarations(attr->children);
+            }
+          forgetDeclarations(node->children);
+        }
+    }
+}
+
 void
 cleanup_namespaces(xmlNodePtr node, xmlNsPtr ns)
 {
@@ -232,8 +279,18 @@ setTreeDoc(xmlNodePtr node, xmlDocPtr doc)
         }
     }
   
+  /* The children of an entity reference are not its own: that member points
+   * to the declaration of the entity in the DTD of the document.  Point it
+   * at the declaration (if any) in the new document.
+   */
+  if (node->type == XML_ENTITY_REF_NODE)
+    {
+      node->name = adoptString(node->name, oldDoc, doc, adoptStr);
+      node->children = node->last = (xmlNodePtr)xmlGetDocEntity(doc, node->name);
+    }
+  
   /* Update children recursively */
-  if (node->children)
+  else if (node->children)
     setTreeDoc(node->children, doc);
     
   /* Update siblings */
@@ -522,6 +579,12 @@ updateTreeDocManually(xmlNodePtr node, xmlDocPtr doc)
         /* Simple nodes with no children - doc already updated above */
         break;
         
+      case XML_ENTITY_REF_NODE:
+        /* Its children member refers to the declaration in the DTD */
+        node->children = node->last
+          = (xmlNodePtr)xmlGetDocEntity(doc, node->name);
+        break;
+        
       default:
         /* For other node types, recursively process children if any */
         if (node->children != NULL)
@@ -732,7 +795,8 @@ isEqualTree(xmlNodePtr nodeA, xmlNodePtr nodeB)
       return NO;
     }
   
-  if (nodeA->type == XML_NAMESPACE_DECL) 
+  if (nodeA->type == XML_NAMESPACE_DECL
+    || nodeA->type == XML_ENTITY_REF_NODE) 
     {
       return YES;
     }
@@ -862,6 +926,12 @@ isEqualTree(xmlNodePtr nodeA, xmlNodePtr nodeB)
 		cls = [NSXMLNode class];
 		kind = NSXMLTextKind;
 		break;
+	      case XML_ENTITY_REF_NODE: 
+		/* There is no kind for a reference; it stands for text.
+		 */
+		cls = [NSXMLNode class];
+		kind = NSXMLTextKind;
+		break;
 	      default: 
 		NSLog(@"ERROR: _objectForNode: called with a node of type %d",
 		  type);
@@ -898,7 +968,19 @@ isEqualTree(xmlNodePtr nodeA, xmlNodePtr nodeB)
               if (node->parent)
                 {
                   NSXMLNode *parent = [self _objectForNode: node->parent];
-                  [parent _addSubNode: result];
+
+                  if (node->type != XML_DTD_NODE && isDeclaration(node))
+                    {
+                      /* libxml2 cannot free a declaration apart from its
+                       * DTD.  So it is not owned (and detached when the DTD
+                       * object goes), it keeps the DTD object alive instead.
+                       */
+                      ASSIGN(GSIVar(result, owner), parent);
+                    }
+                  else
+                    {
+                      [parent _addSubNode: result];
+                    }
                 }
             }
 	}
@@ -947,7 +1029,8 @@ isEqualTree(xmlNodePtr nodeA, xmlNodePtr nodeB)
   xmlNodePtr children;
 
   if ((theNode->type == XML_NAMESPACE_DECL)
-    || (theNode->type == XML_ATTRIBUTE_NODE))
+    || (theNode->type == XML_ATTRIBUTE_NODE)
+    || isEntityNode(theNode))
     {
       return NULL;
     }
@@ -1263,7 +1346,10 @@ clearPrivatePointers(xmlNodePtr aNode)
     }
 
   aNode->_private = NULL;
-  clearPrivatePointers(aNode->children);
+  if (aNode->type != XML_ENTITY_REF_NODE)
+    {
+      clearPrivatePointers(aNode->children);
+    }
   clearPrivatePointers(aNode->next);
   if (aNode->type == XML_ELEMENT_NODE)
     {
@@ -1665,7 +1751,8 @@ execute_xpath(xmlNodePtr node, NSString *xpath_exp, NSDictionary *constants,
     }
 
   if ((theNode->type == XML_NAMESPACE_DECL)
-    || (theNode->type == XML_ATTRIBUTE_NODE))
+    || (theNode->type == XML_ATTRIBUTE_NODE)
+    || isEntityNode(theNode))
     {
       return 0;
     }
@@ -1694,6 +1781,7 @@ execute_xpath(xmlNodePtr node, NSString *xpath_exp, NSDictionary *constants,
       if ((theNode == NULL)
 	|| (theNode->type == XML_NAMESPACE_DECL)
 	|| (theNode->type == XML_ATTRIBUTE_NODE)
+	|| isEntityNode(theNode)
 	|| (theNode->children == NULL))
 	{
 	  return nil;
@@ -1855,6 +1943,9 @@ execute_xpath(xmlNodePtr node, NSString *xpath_exp, NSDictionary *constants,
                 }
             }
         }
+      /* Only now, as releasing the DTD object frees its declarations.
+       */
+      RELEASE(internal->owner);
       GS_DESTROY_INTERNAL(NSXMLNode);
     }
   DEALLOC
@@ -1895,6 +1986,23 @@ execute_xpath(xmlNodePtr node, NSString *xpath_exp, NSDictionary *constants,
                * get stored in the dictionary of this new document.
                */
               internal->detached = xmlNewDoc((xmlChar *)"1.0");
+
+              /* A DTD and its declarations have many strings which are
+               * owned by the dictionary of their document, and libxml2 can
+               * only free them if the new document shares that dictionary.
+               */
+              if (isDeclaration(theNode) && theNode->doc->dict != NULL)
+                {
+                  internal->detached->dict = theNode->doc->dict;
+                  xmlDictReference(internal->detached->dict);
+                }
+              /* References in the document must not point into a DTD which
+               * may be freed before the document is.
+               */
+              if (theNode->type == XML_DTD_NODE)
+                {
+                  forgetDeclarations(theNode->doc->children);
+                }
               
               /* xmlDOMWrapAdoptNode can crash on some libxml2
 	       * versions (e.g., 2.9.14)
