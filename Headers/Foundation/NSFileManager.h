@@ -208,6 +208,15 @@ enum _NSDirectoryEnumerationOptions
     NSDirectoryEnumerationSkipsHiddenFiles = 1L << 2
   };
 typedef NSUInteger NSDirectoryEnumerationOptions; 
+
+#if OS_API_VERSION(MAC_OS_X_VERSION_10_6, GS_API_LATEST)
+enum
+  {
+    NSFileManagerItemReplacementUsingNewMetadataOnly = 1UL << 0,
+    NSFileManagerItemReplacementWithoutDeletingBackupItem = 1UL << 1
+  };
+typedef NSUInteger NSFileManagerItemReplacementOptions;
+#endif
   
 GS_EXPORT_CLASS
 @interface NSFileManager : NSObject
@@ -381,6 +390,28 @@ GS_EXPORT_CLASS
                                    options: (NSDirectoryEnumerationOptions)mask 
                               errorHandler: (GSDirEnumErrorHandler)handler
 GS_NON_PORTABLE(avoid blocks APIs);
+
+/**
+ * Replaces the item at originalItemURL with the one at newItemURL (which
+ * is moved, so it no longer exists at its old location).  Both must exist.
+ * <br />
+ * If backupItemName is not nil, the original item is first renamed to that
+ * name in its own directory, replacing anything already there.  The backup
+ * is removed on success unless the
+ * NSFileManagerItemReplacementWithoutDeletingBackupItem option is used.
+ * <br />
+ * The new item gets the posix permissions of the original one unless the
+ * NSFileManagerItemReplacementUsingNewMetadataOnly option is used.<br />
+ * On success the location of the new item is returned in resultingURL.
+ * On failure NO is returned, the original item is left in place and the
+ * problem is returned in error.
+ */
+- (BOOL) replaceItemAtURL: (NSURL*)originalItemURL
+            withItemAtURL: (NSURL*)newItemURL
+           backupItemName: (NSString*)backupItemName
+                  options: (NSFileManagerItemReplacementOptions)options
+         resultingItemURL: (NSURL**)resultingURL
+                    error: (NSError**)error;
 #endif
   
 #if OS_API_VERSION(MAC_OS_X_VERSION_10_5, GS_API_LATEST)

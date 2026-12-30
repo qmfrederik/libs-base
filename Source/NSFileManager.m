@@ -352,6 +352,48 @@ exitedThread(void *lastErrorPtr)
 				   
 @end /* NSFileManager (PrivateMethods) */
 
+/* The Cocoa error for a failed replacement of a file, where underlying is
+ * the error which caused it (or nil) and code is used if that does not tell
+ * us anything better.
+ */
+static NSError *
+replaceError(NSInteger code, NSString *path, NSError *underlying)
+{
+  NSMutableDictionary	*info = [NSMutableDictionary dictionaryWithCapacity: 2];
+
+#if	!defined(_WIN32)
+  if ([[underlying domain] isEqualToString: NSPOSIXErrorDomain])
+    {
+      switch ([underlying code])
+	{
+	  case EACCES:
+	  case EPERM:
+	    code = NSFileWriteNoPermissionError;
+	    break;
+	  case EROFS:
+	    code = NSFileWriteVolumeReadOnlyError;
+	    break;
+	  case ENOSPC:
+	    code = NSFileWriteOutOfSpaceError;
+	    break;
+	  default:
+	    break;
+	}
+    }
+#endif
+  if (path != nil)
+    {
+      [info setObject: path forKey: NSFilePathErrorKey];
+    }
+  if (underlying != nil)
+    {
+      [info setObject: underlying forKey: NSUnderlyingErrorKey];
+    }
+  return [NSError errorWithDomain: NSCocoaErrorDomain
+			     code: code
+			 userInfo: info];
+}
+
 /**
  *  This is the main class for platform-independent management of the local
  *  filesystem, which allows you to read and save files, create/list
@@ -1918,6 +1960,183 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
 		   error: (NSError**)error
 {
   return [self removeItemAtPath: [url path] error: error];
+}
+
+- (BOOL) replaceItemAtURL: (NSURL*)originalItemURL
+            withItemAtURL: (NSURL*)newItemURL
+           backupItemName: (NSString*)backupItemName
+                  options: (NSFileManagerItemReplacementOptions)options
+         resultingItemURL: (NSURL**)resultingURL
+                    error: (NSError**)error
+{
+  NSString	*original = [originalItemURL path];
+  NSString	*replacement = [newItemURL path];
+  NSString	*directory;
+  NSString	*saved = nil;
+  NSString	*originalType;
+  NSString	*replacementType;
+  NSDictionary	*originalAttributes;
+  NSDictionary	*replacementAttributes;
+  NSError	*failure = nil;
+  BOOL		replaced = NO;
+
+  if (NO == [originalItemURL isFileURL] || NO == [newItemURL isFileURL])
+    {
+      if (error != NULL)
+	{
+	  *error = replaceError(NSFileWriteUnsupportedSchemeError,
+	    nil, nil);
+	}
+      return NO;
+    }
+  originalAttributes
+    = [self fileAttributesAtPath: original traverseLink: NO];
+  replacementAttributes
+    = [self fileAttributesAtPath: replacement traverseLink: NO];
+  if (nil == originalAttributes || nil == replacementAttributes)
+    {
+      if (error != NULL)
+	{
+	  *error = replaceError(NSFileNoSuchFileError,
+	    (nil == originalAttributes) ? original : replacement, nil);
+	}
+      return NO;
+    }
+  originalType = [originalAttributes fileType];
+  replacementType = [replacementAttributes fileType];
+  directory = [original stringByDeletingLastPathComponent];
+
+  if (backupItemName != nil)
+    {
+      NSString	*backup;
+      NSString	*source;
+
+      if ([backupItemName length] == 0
+	|| [backupItemName isEqualToString: @"."]
+	|| [backupItemName isEqualToString: @".."]
+	|| NO == [backupItemName isEqualToString:
+	  [backupItemName lastPathComponent]])
+	{
+	  if (error != NULL)
+	    {
+	      *error = replaceError(NSFileWriteInvalidFileNameError,
+		backupItemName, nil);
+	    }
+	  return NO;
+	}
+      saved = [directory stringByAppendingPathComponent: backupItemName];
+
+      /* Removing an existing item with the backup name must not destroy
+       * either of the items we are working with.
+       */
+      backup = [saved stringByResolvingSymlinksInPath];
+      source = [replacement stringByResolvingSymlinksInPath];
+      if ([backup isEqualToString:
+	  [original stringByResolvingSymlinksInPath]]
+	|| [backup isEqualToString: source]
+	|| [source hasPrefix: [backup stringByAppendingString: @"/"]])
+	{
+	  if (error != NULL)
+	    {
+	      *error = replaceError(NSFileWriteInvalidFileNameError,
+		saved, nil);
+	    }
+	  return NO;
+	}
+      if ([self fileAttributesAtPath: saved traverseLink: NO] != nil
+	&& NO == [self removeItemAtPath: saved error: error])
+	{
+	  return NO;
+	}
+    }
+  else if (NO == [originalType isEqualToString: NSFileTypeDirectory]
+    && NO == [replacementType isEqualToString: NSFileTypeDirectory])
+    {
+      /* With no backup wanted we can simply rename one file over the other,
+       * which is atomic.  If that fails we try the long way round.
+       */
+      replaced = (_RENAME([self fileSystemRepresentationWithPath: replacement],
+	[self fileSystemRepresentationWithPath: original]) != -1) ? YES : NO;
+    }
+
+  if (NO == replaced)
+    {
+      if (nil == saved)
+	{
+	  saved = [directory stringByAppendingPathComponent:
+	    [@".GSReplace-" stringByAppendingString:
+	    [[NSProcessInfo processInfo] globallyUniqueString]]];
+	}
+      if (_RENAME([self fileSystemRepresentationWithPath: original],
+	[self fileSystemRepresentationWithPath: saved]) == -1)
+	{
+	  failure = [NSError _last];
+	  if (error != NULL)
+	    {
+	      *error = replaceError(NSFileWriteUnknownError, original, failure);
+	    }
+	  return NO;
+	}
+      if (_RENAME([self fileSystemRepresentationWithPath: replacement],
+	[self fileSystemRepresentationWithPath: original]) == -1)
+	{
+	  BOOL	otherDevice;
+
+#if	defined(_WIN32)
+	  otherDevice = (GetLastError() == ERROR_NOT_SAME_DEVICE) ? YES : NO;
+#else
+	  otherDevice = (EXDEV == errno) ? YES : NO;
+#endif
+	  failure = [NSError _last];
+	  if (otherDevice)
+	    {
+	      if ([self copyItemAtPath: replacement
+				toPath: original
+				 error: &failure])
+		{
+		  [self removeItemAtPath: replacement error: NULL];
+		  failure = nil;
+		}
+	      else
+		{
+		  [self removeItemAtPath: original error: NULL];
+		}
+	    }
+	  if (failure != nil)
+	    {
+	      _RENAME([self fileSystemRepresentationWithPath: saved],
+		[self fileSystemRepresentationWithPath: original]);
+	      if (error != NULL)
+		{
+		  *error = replaceError(NSFileWriteUnknownError,
+		    replacement, failure);
+		}
+	      return NO;
+	    }
+	}
+      if (nil == backupItemName
+	|| 0 == (options
+	  & NSFileManagerItemReplacementWithoutDeletingBackupItem))
+	{
+	  [self removeItemAtPath: saved error: NULL];
+	}
+    }
+
+  if (0 == (options & NSFileManagerItemReplacementUsingNewMetadataOnly)
+    && [originalType isEqualToString: replacementType]
+    && NO == [originalType isEqualToString: NSFileTypeSymbolicLink])
+    {
+      [self changeFileAttributes: [NSDictionary dictionaryWithObject:
+	[NSNumber numberWithUnsignedLong:
+	  [originalAttributes filePosixPermissions]]
+	forKey: NSFilePosixPermissions]
+	atPath: original];
+    }
+  if (resultingURL != NULL)
+    {
+      *resultingURL = [NSURL fileURLWithPath: original];
+    }
+  return YES;
 }
 
 - (BOOL) createSymbolicLinkAtPath: (NSString*)path
