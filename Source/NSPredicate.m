@@ -145,22 +145,30 @@ decodeAllowing(NSCoder *coder, NSString *key, NSSet *classes)
 
 #define	ALLOW(...)	[NSSet setWithObjects: __VA_ARGS__, nil]
 
+/* Predicates or expressions nested more deeply than this are rejected, so
+ * that the recursive parser can't exhaust the stack.
+ */
+#define	MAX_NESTING	512
+
 extern void     GSPropertyListMake(id,NSDictionary*,BOOL,BOOL,unsigned,id*);
 
 @interface GSPredicateScanner : NSScanner
 {
   NSEnumerator	*_args;		// Not retained.
   unsigned	_retrieved;
+  unsigned	_depth;		// Current nesting of the parser.
 }
 
 - (id) initWithString: (NSString*)format
 		 args: (NSArray*)args;
+- (void) enterNesting;
 - (id) nextArg;
 - (BOOL) scanPredicateKeyword: (NSString *) key;
 - (NSPredicate *) parse;
 - (NSPredicate *) parsePredicate;
 - (NSPredicate *) parseAnd;
 - (NSPredicate *) parseNot;
+- (NSPredicate *) parseNegationOrGroup;
 - (NSPredicate *) parseOr;
 - (NSPredicate *) parseComparison;
 - (NSExpression *) parseExpression;
@@ -4563,6 +4571,19 @@ do { \
   return self;
 }
 
+/* Called on the way into each recursive part of the parser.  A failure aborts
+ * the whole parse, so the depth is only restored on success.
+ */
+- (void) enterNesting
+{
+  if (_depth >= MAX_NESTING)
+    {
+      [NSException raise: NSInvalidArgumentException
+		  format: @"Format string is nested too deeply"];
+    }
+  _depth++;
+}
+
 - (id) nextArg
 {
   return [_args nextObject];
@@ -4692,6 +4713,16 @@ do { \
 }
 
 - (NSPredicate *) parseNot
+{
+  NSPredicate	*r;
+
+  [self enterNesting];
+  r = [self parseNegationOrGroup];
+  _depth--;
+  return r;
+}
+
+- (NSPredicate *) parseNegationOrGroup
 {
   if ([self scanString: @"(" intoString: NULL])
     {
@@ -5294,7 +5325,12 @@ scanDigits(NSString *string, NSUInteger *location, unsigned n, unsigned base)
 
 - (NSExpression *) parseFunctionalExpression
 {
-  NSExpression *left = [self parseSimpleExpression];
+  NSExpression *left;
+
+  /* Every nested expression is parsed by way of this method.
+   */
+  [self enterNesting];
+  left = [self parseSimpleExpression];
     
   while (YES)
     {
@@ -5482,6 +5518,7 @@ scanDigits(NSString *string, NSUInteger *location, unsigned n, unsigned base)
       else
         {
           // done with suffixes
+          _depth--;
           return left;
         }
     }
