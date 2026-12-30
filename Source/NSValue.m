@@ -36,7 +36,19 @@
 #import "Foundation/NSLock.h"
 #import "Foundation/NSData.h"
 #import "Foundation/NSGeometry.h"
+#import "Foundation/NSKeyedArchiver.h"
+#import "Foundation/NSString.h"
 #import "GSPThread.h"
+
+/* The values of the 'NS.special' key in keyed archives.
+ */
+enum {
+  GSSpecialPoint = 1,
+  GSSpecialSize = 2,
+  GSSpecialRect = 3,
+  GSSpecialRange = 4,
+  GSSpecialEdgeInsets = 12
+};
 
 @interface	GSPlaceholderValue : NSValue
 @end
@@ -476,6 +488,70 @@ static gs_mutex_t               placeholderLock = GS_MUTEX_INIT_STATIC;
   const char	*objctype = [self objCType];
   NSMutableData	*d;
 
+  /* A keyed archiver can't encode C structures, so these are encoded
+   * using the same keys as on OSX.
+   */
+  if ([coder allowsKeyedCoding])
+    {
+      if (strncmp(CGSIZE_ENCODING_PREFIX, objctype,
+	strlen(CGSIZE_ENCODING_PREFIX)) == 0)
+	{
+	  NSSize	v = [self sizeValue];
+
+	  [coder encodeInteger: GSSpecialSize forKey: @"NS.special"];
+	  [coder encodeObject: [NSString stringWithFormat: @"{%.17g, %.17g}",
+	    v.width, v.height] forKey: @"NS.sizeval"];
+	  return;
+	}
+      else if (strncmp(CGPOINT_ENCODING_PREFIX, objctype,
+	strlen(CGPOINT_ENCODING_PREFIX)) == 0)
+	{
+	  NSPoint	v = [self pointValue];
+
+	  [coder encodeInteger: GSSpecialPoint forKey: @"NS.special"];
+	  [coder encodeObject: [NSString stringWithFormat: @"{%.17g, %.17g}",
+	    v.x, v.y] forKey: @"NS.pointval"];
+	  return;
+	}
+      else if (strncmp(CGRECT_ENCODING_PREFIX, objctype,
+	strlen(CGRECT_ENCODING_PREFIX)) == 0)
+	{
+	  NSRect	v = [self rectValue];
+
+	  [coder encodeInteger: GSSpecialRect forKey: @"NS.special"];
+	  [coder encodeObject: [NSString stringWithFormat:
+	    @"{{%.17g, %.17g}, {%.17g, %.17g}}", v.origin.x, v.origin.y,
+	    v.size.width, v.size.height] forKey: @"NS.rectval"];
+	  return;
+	}
+      else if (strncmp(NSRANGE_ENCODING_PREFIX, objctype,
+	strlen(NSRANGE_ENCODING_PREFIX)) == 0)
+	{
+	  NSRange	v = [self rangeValue];
+
+	  [coder encodeInteger: GSSpecialRange forKey: @"NS.special"];
+	  [coder encodeObject: [NSNumber numberWithUnsignedInteger: v.location]
+		       forKey: @"NS.rangeval.location"];
+	  [coder encodeObject: [NSNumber numberWithUnsignedInteger: v.length]
+		       forKey: @"NS.rangeval.length"];
+	  return;
+	}
+#if OS_API_VERSION(MAC_OS_X_VERSION_10_10, GS_API_LATEST)
+      else if (strncmp(NSINSETS_ENCODING_PREFIX, objctype,
+	strlen(NSINSETS_ENCODING_PREFIX)) == 0)
+	{
+	  NSEdgeInsets	v = [self edgeInsetsValue];
+
+	  [coder encodeInteger: GSSpecialEdgeInsets forKey: @"NS.special"];
+	  [coder encodeDouble: v.top forKey: @"NS.edgeval.top"];
+	  [coder encodeDouble: v.left forKey: @"NS.edgeval.left"];
+	  [coder encodeDouble: v.bottom forKey: @"NS.edgeval.bottom"];
+	  [coder encodeDouble: v.right forKey: @"NS.edgeval.right"];
+	  return;
+	}
+#endif
+    }
+
   size = strlen(objctype)+1;
   [coder encodeValueOfObjCType: @encode(unsigned) at: &size];
   [coder encodeArrayOfObjCType: @encode(signed char) count: size at: objctype];
@@ -539,6 +615,65 @@ static gs_mutex_t               placeholderLock = GS_MUTEX_INIT_STATIC;
   NSUInteger	tsize;
   unsigned	size;
   int		ver;
+
+  if ([coder allowsKeyedCoding] && [coder containsValueForKey: @"NS.special"])
+    {
+      NSZone	*zone = [coder objectZone];
+      NSInteger	special = [coder decodeIntegerForKey: @"NS.special"];
+      union {
+	NSSize		size;
+	NSPoint		point;
+	NSRect		rect;
+	NSRange		range;
+#if OS_API_VERSION(MAC_OS_X_VERSION_10_10, GS_API_LATEST)
+	NSEdgeInsets	insets;
+#endif
+      } v;
+
+      DESTROY(self);
+      switch (special)
+	{
+	  case GSSpecialPoint:
+	    v.point = [coder decodePointForKey: @"NS.pointval"];
+	    objctype = @encode(NSPoint);
+	    break;
+
+	  case GSSpecialSize:
+	    v.size = [coder decodeSizeForKey: @"NS.sizeval"];
+	    objctype = @encode(NSSize);
+	    break;
+
+	  case GSSpecialRect:
+	    v.rect = [coder decodeRectForKey: @"NS.rectval"];
+	    objctype = @encode(NSRect);
+	    break;
+
+	  case GSSpecialRange:
+	    v.range.location = [[coder decodeObjectForKey:
+	      @"NS.rangeval.location"] unsignedIntegerValue];
+	    v.range.length = [[coder decodeObjectForKey:
+	      @"NS.rangeval.length"] unsignedIntegerValue];
+	    objctype = @encode(NSRange);
+	    break;
+
+#if OS_API_VERSION(MAC_OS_X_VERSION_10_10, GS_API_LATEST)
+	  case GSSpecialEdgeInsets:
+	    v.insets.top = [coder decodeDoubleForKey: @"NS.edgeval.top"];
+	    v.insets.left = [coder decodeDoubleForKey: @"NS.edgeval.left"];
+	    v.insets.bottom = [coder decodeDoubleForKey: @"NS.edgeval.bottom"];
+	    v.insets.right = [coder decodeDoubleForKey: @"NS.edgeval.right"];
+	    objctype = @encode(NSEdgeInsets);
+	    break;
+#endif
+
+	  default:
+	    [NSException raise: NSInvalidArgumentException
+			format: @"-[NSValue initWithCoder:] unknown type %d",
+	      (int)special];
+	}
+      c = [abstractClass valueClassWithObjCType: objctype];
+      return [[c allocWithZone: zone] initWithBytes: &v objCType: objctype];
+    }
 
   [coder decodeValueOfObjCType: @encode(unsigned) at: &size];
   /*
@@ -840,13 +975,11 @@ static gs_mutex_t               placeholderLock = GS_MUTEX_INIT_STATIC;
 
 - (oneway void) release
 {
-  NSWarnLog(@"-release sent to uninitialised value");
   return;		// placeholders never get released.
 }
 
 - (id) retain
 {
-  NSWarnLog(@"-retain sent to uninitialised value");
   return self;		// placeholders never get retained.
 }
 @end
