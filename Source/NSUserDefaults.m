@@ -28,6 +28,10 @@
 
 #import "common.h"
 #define	EXPOSE_NSUserDefaults_IVARS	1
+/* The persistent domain written to by a suite, nil for other instances.
+ */
+#define	GS_NSUserDefaults_IVARS \
+  NSString	*_suiteName
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -73,6 +77,10 @@
 #endif
 
 #import "GSPrivate.h"
+
+#define	GSInternal	NSUserDefaultsInternal
+#include	"GSInternal.h"
+GS_PRIVATE_INTERNAL(NSUserDefaults)
 
 @interface NSDistributedNotificationCenter (Private)
 + (NSDistributedNotificationCenter*) _defaultCenterIfExists;
@@ -520,12 +528,14 @@ newLanguages(NSArray *oldNames)
  *** Private method definitions
  *************************************************************************/
 @interface NSUserDefaults (Private)
+- (NSString*) _appDomain;
 + (void) _createArgumentDictionary: (NSArray*)args;
 - (void) _changePersistentDomain: (NSString*)domainName;
 - (NSString*) _directory;
 - (BOOL) _lockDefaultsFile: (BOOL*)wasLocked;
 - (BOOL) _readDefaults;
 - (BOOL) _readOnly;
+- (void) _saveSuite;
 - (void) _unlockDefaultsFile;
 @end
 
@@ -1325,6 +1335,43 @@ newLanguages(NSArray *oldNames)
   return [self initWithContentsOfFile: path];
 }
 
+- (id) initWithSuiteName: (NSString*)suiteName
+{
+  if (nil != suiteName && (0 == [suiteName length]
+    || [suiteName isEqual: NSGlobalDomain]
+    || [suiteName isEqual: bundleIdentifier]))
+    {
+      RELEASE(self);
+      return nil;
+    }
+#if	defined(_WIN32)
+  if ([self class] == [NSUserDefaults class]
+    && [GSDefaultsRootForUser(NSUserName())
+      rangeOfString: @":REGISTRY:"].length > 0)
+    {
+      RELEASE(self);
+      self = [NSUserDefaultsWin32 alloc];
+    }
+#endif
+  if (nil != (self = [self init]))
+    {
+      GS_CREATE_INTERNAL(NSUserDefaults);
+      internal->_suiteName
+	= [(nil == suiteName ? bundleIdentifier : suiteName) copy];
+
+      [_searchList addObject: NSArgumentDomain];
+      if (nil != [self _appDomain])
+	{
+	  [_searchList addObject: [self _appDomain]];
+	}
+      [_searchList addObject: NSGlobalDomain];
+      [_searchList addObject: GSConfigDomain];
+      [_searchList addObject: NSRegistrationDomain];
+      [self synchronize];
+    }
+  return self;
+}
+
 /* This code ensures that, if the shared instance is about to be deallocated
  * we clear the sharedDefaults variable first so that no other thread can
  * grab a reference to the deallocated instance.
@@ -1352,6 +1399,11 @@ newLanguages(NSArray *oldNames)
   RELEASE(_defaultsDatabase);
   RELEASE(_fileLock);
   RELEASE(_lock);
+  if (GS_EXISTS_INTERNAL)
+    {
+      RELEASE(internal->_suiteName);
+      GS_DESTROY_INTERNAL(NSUserDefaults);
+    }
   [super dealloc];
 }
 
@@ -1405,7 +1457,7 @@ newLanguages(NSArray *oldNames)
     {
       DESTROY(_dictionaryRep);
       [_searchList removeObject: aName];
-      index = [_searchList indexOfObject: bundleIdentifier];
+      index = [_searchList indexOfObject: [self _appDomain]];
       index = (index == NSNotFound) ? 0 : (index + 1);
       aName = [aName copy];
       [_searchList insertObject: aName atIndex: index];
@@ -1558,14 +1610,14 @@ newLanguages(NSArray *oldNames)
     {
       GSPersistentDomain	*pd;
 
-      pd = [_persDomains objectForKey: bundleIdentifier];
+      pd = [_persDomains objectForKey: [self _appDomain]];
       if (nil != pd)
 	{
 	  old = [self objectForKey: defaultName];
 
 	  if ([pd setObject: nil forKey: defaultName])
 	    {
-	      [self _changePersistentDomain: bundleIdentifier];
+	      [self _changePersistentDomain: [self _appDomain]];
 	      new = [self objectForKey: defaultName];
 	      /* Emit only a KVO notification when the value has actually
 	       * changed, meaning -objectForKey: would return a different
@@ -1599,6 +1651,7 @@ newLanguages(NSArray *oldNames)
 				  oldValue: old
 				  newValue: new];
     }
+  [self _saveSuite];
 }
 
 - (void) setBool: (BOOL)value forKey: (NSString*)defaultName
@@ -1713,12 +1766,12 @@ static BOOL isPlistObject(id o)
     {
       GSPersistentDomain	*pd;
 
-      pd = [_persDomains objectForKey: bundleIdentifier];
+      pd = [_persDomains objectForKey: [self _appDomain]];
       if (nil == pd)
 	{
-	  pd = [[GSPersistentDomain alloc] initWithName: bundleIdentifier
+	  pd = [[GSPersistentDomain alloc] initWithName: [self _appDomain]
 						  owner: self];
-          [_persDomains setObject: pd forKey: bundleIdentifier];
+          [_persDomains setObject: pd forKey: [self _appDomain]];
 	  RELEASE(pd);
 	}
       // Make sure to search all domains and not only the process domain
@@ -1730,7 +1783,7 @@ static BOOL isPlistObject(id o)
            * superseded by GSPrimary or NSArgumentDomain
 	   */
           new = [self objectForKey: defaultName];
-          [self _changePersistentDomain: bundleIdentifier];
+          [self _changePersistentDomain: [self _appDomain]];
 
 	  // Emit only a KVO notification when the value has actually changed
 	  changed = ![new isEqual: old];
@@ -1757,6 +1810,7 @@ static BOOL isPlistObject(id o)
 				  oldValue: old
 				  newValue: new];
     }
+  [self _saveSuite];
 }
 
 - (void) setValue: (id)value forKey: (NSString*)defaultName
@@ -1923,6 +1977,7 @@ static BOOL isPlistObject(id o)
       [localException raise];
     }
   NS_ENDHANDLER
+  [self _saveSuite];
 }
 
 - (void) setPersistentDomain: (NSDictionary*)domain
@@ -1959,6 +2014,7 @@ static BOOL isPlistObject(id o)
       [localException raise];
     }
   NS_ENDHANDLER
+  [self _saveSuite];
 }
 
 - (id) valueForKey: (NSString*)aKey
@@ -2138,15 +2194,16 @@ static BOOL isPlistObject(id o)
       _lastSync = saved;
     }
   // Check and if not existent add the Application and the Global domains
-  if (bundleIdentifier && [_persDomains objectForKey: bundleIdentifier] == nil)
+  if (nil != [self _appDomain]
+    && [_persDomains objectForKey: [self _appDomain]] == nil)
     {
       GSPersistentDomain	*pd;
 
-      pd = [[GSPersistentDomain alloc] initWithName: bundleIdentifier
+      pd = [[GSPersistentDomain alloc] initWithName: [self _appDomain]
 					      owner: self];
-      [_persDomains setObject: pd forKey: bundleIdentifier];
+      [_persDomains setObject: pd forKey: [self _appDomain]];
       RELEASE(pd);
-      [self _changePersistentDomain: bundleIdentifier];
+      [self _changePersistentDomain: [self _appDomain]];
     }
   if ([_persDomains objectForKey: NSGlobalDomain] == nil)
     {
@@ -2657,9 +2714,30 @@ NSDictionary *GSPrivateDefaultLocale()
     }
 }
 
+- (NSString*) _appDomain
+{
+  if (GS_EXISTS_INTERNAL && nil != internal->_suiteName)
+    {
+      return internal->_suiteName;
+    }
+  return bundleIdentifier;
+}
+
 - (NSString*) _directory
 {
   return _defaultsDatabase;
+}
+
+/* Instances created with -initWithSuiteName: are commonly released as soon
+ * as they have been changed, and other instances need to see the changes,
+ * so these are saved at once.
+ */
+- (void) _saveSuite
+{
+  if (GS_EXISTS_INTERNAL && nil != internal->_suiteName)
+    {
+      [self synchronize];
+    }
 }
 
 static BOOL isLocked = NO;

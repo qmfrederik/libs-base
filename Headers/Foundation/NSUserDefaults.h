@@ -234,6 +234,10 @@ GS_EXPORT_CLASS
   NSDistributedLock	*_fileLock;
 #endif
 #if     GS_NONFRAGILE
+#  if	defined(GS_NSUserDefaults_IVARS)
+@public
+GS_NSUserDefaults_IVARS;
+#  endif
 #else
   /* Pointer to private additional data used to avoid breaking ABI
    * when we don't have the non-fragile ABI available.
@@ -345,6 +349,20 @@ GS_EXPORT_CLASS
  * Returns an object with an empty search list.
  */
 - (id) initWithUser: (NSString*)userName;
+
+#if OS_API_VERSION(MAC_OS_X_VERSION_10_9, GS_API_LATEST)
+/**
+ * Initializes defaults for the current user, using the persistent domain
+ * called suiteName in place of that of the application: values are set in,
+ * and removed from, that domain.  The search list consists of the argument
+ * domain, the suite, the global domain, the GNUstep configuration and the
+ * registration domain.<br />
+ * A nil suiteName means the domain of the application.<br />
+ * Returns nil if suiteName is empty, NSGlobalDomain, or the name of the
+ * domain of the application.
+ */
+- (id) initWithSuiteName: (NSString*)suiteName;
+#endif
 
 /**
  * Looks up a value for a specified default using -objectForKey:
