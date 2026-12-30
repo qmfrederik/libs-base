@@ -1372,8 +1372,42 @@ compareIt(id o1, id o2, void* context)
                                    objects: (__unsafe_unretained id[])stackbuf
                                      count: (NSUInteger)len
 {
-  [self subclassResponsibility: _cmd];
-  return 0;
+  NSEnumerator	*enumerator;
+  NSUInteger	i = 0;
+
+  /* Subclasses need only implement the primitive methods, so we use
+   * -keyEnumerator.  The enumerator is kept in the state from one batch to
+   * the next; being autoreleased outside the loop body, it lives as long
+   * as the enumeration does.
+   */
+  if (state->state == 0)
+    {
+      enumerator = [self keyEnumerator];
+      memcpy(state->extra, &enumerator, sizeof(enumerator));
+      state->state = 1;
+    }
+  else if (state->state == 2)
+    {
+      return 0;
+    }
+  else
+    {
+      memcpy(&enumerator, state->extra, sizeof(enumerator));
+    }
+  state->itemsPtr = stackbuf;
+  state->mutationsPtr = (unsigned long *)&state->mutationsPtr;
+  while (i < len)
+    {
+      id	key = [enumerator nextObject];
+
+      if (key == nil)
+	{
+	  state->state = 2;
+	  break;
+	}
+      stackbuf[i++] = key;
+    }
+  return i;
 }
 
 @end
