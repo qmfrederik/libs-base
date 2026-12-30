@@ -1428,7 +1428,7 @@ argumentsFromFormat(NSString *format, va_list args)
         modi = @"ANY "; 
         break;
       case NSAllPredicateModifier:
-        modi = @"ALL"; 
+        modi = @"ALL "; 
         break;
       default:
         modi = @"?modifier?";
@@ -2539,6 +2539,32 @@ GSICUStringMatchesRegex(NSString *string, NSString *regex, NSStringCompareOption
 
 @end
 
+/* An array or set as a predicate format writes it, so that it can be read
+ * back; its -description would not be.
+ */
+static NSString *
+formatOfCollection(id collection)
+{
+  NSMutableString	*result = [NSMutableString stringWithString: @"{"];
+  NSEnumerator		*enumerator = [collection objectEnumerator];
+  id			o;
+
+  while ((o = [enumerator nextObject]) != nil)
+    {
+      if (NO == [o isKindOfClass: [NSExpression class]])
+	{
+	  o = [NSExpression expressionForConstantValue: o];
+	}
+      if ([result length] > 1)
+	{
+	  [result appendString: @", "];
+	}
+      [result appendString: [o description]];
+    }
+  [result appendString: @"}"];
+  return result;
+}
+
 @implementation GSConstantValueExpression
 
 - (id) constantValue
@@ -2675,6 +2701,11 @@ GSICUStringMatchesRegex(NSString *string, NSString *regex, NSStringCompareOption
     {
       return [NSString stringWithFormat: @"CAST(%15.6f, \"NSDate\")",
                        [(NSDate*)_obj timeIntervalSinceReferenceDate]];
+    }
+  else if ([_obj isKindOfClass: [NSArray class]]
+    || [_obj isKindOfClass: [NSSet class]])
+    {
+      return formatOfCollection(_obj);
     }
   return [_obj description];
 }
@@ -3609,7 +3640,7 @@ do { \
 
 - (NSString *) description
 {
-  return [NSString stringWithFormat: @"%@", _collection];
+  return formatOfCollection(_collection);
 }
 
 - (id) collection

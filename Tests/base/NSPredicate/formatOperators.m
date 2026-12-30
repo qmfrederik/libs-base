@@ -38,6 +38,31 @@ main(int argc, char **argv)
          evaluateWithObject: nil] == NO,
        "and neither is it read back from the description");
 
+  /* Collections are written in braces, with each element as an expression. */
+  PASS_EQUAL(formatOf(@"ANY x.y IN {1, 2}"), @"ANY x.y IN {1, 2}",
+    "an aggregate describes itself");
+  PASS_EQUAL(formatOf(@"a IN {}"), @"a IN {}",
+    "an empty aggregate describes itself");
+  p = [NSPredicate predicateWithFormat: @"%@ IN %@", @"a b",
+    [NSArray arrayWithObjects: @"a b", @"c", nil]];
+  PASS_EQUAL([p predicateFormat], @"\"a b\" IN {\"a b\", \"c\"}",
+    "the strings of an array argument are quoted");
+  PASS([[NSPredicate predicateWithFormat: [p predicateFormat]]
+    evaluateWithObject: nil],
+    "a string is found in the array read back from the description");
+  p = [NSComparisonPredicate
+    predicateWithLeftExpression: [NSExpression expressionForKeyPath: @"a"]
+    rightExpression: [NSExpression expressionForAggregate:
+      [NSArray arrayWithObject:
+        [NSExpression expressionForConstantValue: @"b"]]]
+    modifier: NSDirectPredicateModifier
+    type: NSInPredicateOperatorType
+    options: 0];
+  PASS_EQUAL([p predicateFormat], @"a IN {\"b\"}",
+    "an aggregate expression is written in braces");
+  PASS_EQUAL(formatOf(@"ALL a > 1"), @"ALL a > 1",
+    "the ALL modifier is separated from what follows it");
+
   [arp release];
   return 0;
 }
