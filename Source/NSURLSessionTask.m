@@ -506,6 +506,19 @@ header_callback(char *ptr, size_t size, size_t nitems, void *userdata)
       key = [key stringByTrimmingCharactersInSet: set];
       value = [value stringByTrimmingCharactersInSet: set];
 
+      /* The values of a repeated header are joined, except for Location
+       * where that would not give a usable URL.
+       */
+      if ([key caseInsensitiveCompare: @"Location"] != NSOrderedSame)
+        {
+          NSString	*previous = [headerFields objectForKey: key];
+
+          if (nil != previous)
+            {
+              value = [NSString stringWithFormat: @"%@, %@", previous, value];
+            }
+        }
+
       [headerFields setObject: value forKey: key];
 #if !CURL_AT_LEAST_VERSION(8, 18, 0)
       /* Used for line unfolding */

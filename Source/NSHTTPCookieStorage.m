@@ -367,13 +367,15 @@ static gs_mutex_t            classLock = GS_MUTEX_INIT_STATIC;
 {
   BOOL     changed = NO;
   unsigned count = [cookies count];
+  unsigned index;
 
   if (count == 0 || this->_policy == NSHTTPCookieAcceptPolicyNever)
     return;
 
-  while (count-- > 0)
+  /* In order, so that the last of those for a name is the one kept. */
+  for (index = 0; index < count; index++)
     {
-      NSHTTPCookie	*ck = [cookies objectAtIndex: count];
+      NSHTTPCookie	*ck = [cookies objectAtIndex: index];
 
       if (this->_policy == NSHTTPCookieAcceptPolicyOnlyFromMainDocumentDomain
         && [[URL host] hasSuffix: [mainDocumentURL host]] == NO)
