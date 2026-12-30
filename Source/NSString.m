@@ -2126,18 +2126,19 @@ register_printf_atsign ()
                         error: (NSError**)error
 {
   NSData		*d;
+  NSError		*failure = nil;
   unsigned int		len;
   const unsigned char	*data_bytes;
 
-  d = [[NSDataClass alloc] initWithContentsOfFile: path];
+  d = [[NSDataClass alloc] initWithContentsOfFile: path
+					  options: 0
+					    error: &failure];
   if (nil == d)
     {
       DESTROY(self);
       if (error != 0)
         {
-          *error = [NSError errorWithDomain: NSCocoaErrorDomain
-                                       code: NSFileReadUnknownError
-                                   userInfo: nil];
+          *error = failure;
         }
       return nil;
     }
@@ -2188,12 +2189,19 @@ register_printf_atsign ()
                         error: (NSError**)error
 {
   NSData		*d;
+  NSError		*failure = nil;
   unsigned int		len;
 
-  d = [[NSDataClass alloc] initWithContentsOfFile: path];
+  d = [[NSDataClass alloc] initWithContentsOfFile: path
+					  options: 0
+					    error: &failure];
   if (d == nil)
     {
       DESTROY(self);
+      if (error != 0)
+        {
+          *error = failure;
+        }
       return nil;
     }
   len = [d length];
@@ -2289,13 +2297,21 @@ register_printf_atsign ()
                        error: (NSError**)error
 {
   NSData		*d;
+  NSError		*failure = nil;
   unsigned int		len;
   const unsigned char	*data_bytes;
 
-  d = [NSDataClass dataWithContentsOfURL: url];
+  d = [NSDataClass dataWithContentsOfURL: url options: 0 error: &failure];
   if (d == nil)
     {
       DESTROY(self);
+      if (error != 0)
+        {
+          *error = failure ? failure
+	    : [NSError errorWithDomain: NSCocoaErrorDomain
+				  code: NSFileReadUnknownError
+			      userInfo: nil];
+        }
       return nil;
     }
   *enc = _DefaultStringEncoding;
@@ -2344,12 +2360,20 @@ register_printf_atsign ()
                        error: (NSError**)error
 {
   NSData		*d;
+  NSError		*failure = nil;
   unsigned int		len;
 
-  d = [NSDataClass dataWithContentsOfURL: url];
+  d = [NSDataClass dataWithContentsOfURL: url options: 0 error: &failure];
   if (d == nil)
     {
       DESTROY(self);
+      if (error != 0)
+        {
+          *error = failure ? failure
+	    : [NSError errorWithDomain: NSCocoaErrorDomain
+				  code: NSFileReadUnknownError
+			      userInfo: nil];
+        }
       return nil;
     }
   len = [d length];
