@@ -29,10 +29,12 @@
 */
 
 #import "common.h"
+#include <math.h>
 #import "Foundation/NSArray.h"
 #import "Foundation/NSByteOrder.h"
 #import "Foundation/NSCharacterSet.h"
 #import "Foundation/NSData.h"
+#import "Foundation/NSDecimalNumber.h"
 #import "Foundation/NSDictionary.h"
 #import "Foundation/NSEnumerator.h"
 #import "Foundation/NSError.h"
@@ -603,7 +605,30 @@ parseNumber(ParserState *state)
     BUFFER(0);
     if (NO == isFloat)
       {
-	return [[NSNumber alloc] initWithLongLong: atoll(number)];
+        long long       i;
+
+        errno = 0;
+        i = strtoll(number, 0, 10);
+        if (errno != ERANGE)
+          {
+            return [[NSNumber alloc] initWithLongLong: i];
+          }
+        if (number[0] != '-')
+          {
+            unsigned long long  u;
+
+            errno = 0;
+            u = strtoull(number, 0, 10);
+            if (errno != ERANGE)
+              {
+                return [[NSNumber alloc] initWithUnsignedLongLong: u];
+              }
+          }
+        if (strlen(number + (number[0] == '-')) <= NSDecimalMaxDigit)
+          {
+            return [[NSDecimalNumber alloc] initWithString:
+              [NSString stringWithUTF8String: number]];
+          }
       }
     return [[NSNumber alloc] initWithDouble: strtod(number, 0)];
 #undef BUFFER
@@ -1070,6 +1095,15 @@ writeObject(id obj, NSMutableString *output, NSInteger tabs, NSJSONWritingOption
   else if (obj == boolY)
     {
       [output appendString: @"true"];
+    }
+  else if ([obj isKindOfClass: [NSDecimalNumber class]])
+    {
+      // Write all the digits; a double can't hold them
+      if (isnan([(NSNumber*)obj doubleValue]))
+        {
+          return NO;
+        }
+      [output appendString: [obj descriptionWithLocale: nil]];
     }
   else if ([obj isKindOfClass: NSNumberClass])
     {

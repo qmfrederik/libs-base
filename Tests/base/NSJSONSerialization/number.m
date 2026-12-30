@@ -72,5 +72,49 @@ main(int argc, char *argv[])
 
   END_SET("NSJSONSerialization number length")
 
+  START_SET("NSJSONSerialization large numbers")
+  const char	*texts[] = {
+    "[9223372036854775807]",
+    "[-9223372036854775808]",
+    "[9223372036854775808]",
+    "[18446744073709551615]",
+    "[18446744073709551616]",
+    "[-9223372036854775809]",
+    "[12345678901234567890123456789012345678]"
+  };
+  NSData	*data;
+  NSString	*written;
+  id		result;
+  unsigned	i;
+
+  for (i = 0; i < sizeof(texts) / sizeof(*texts); i++)
+    {
+      data = [NSData dataWithBytes: texts[i] length: strlen(texts[i])];
+      result = [NSJSONSerialization JSONObjectWithData: data
+					       options: 0
+						 error: NULL];
+      data = [NSJSONSerialization dataWithJSONObject: result
+					     options: 0
+					       error: NULL];
+      written = AUTORELEASE([[NSString alloc] initWithData: data
+	encoding: NSUTF8StringEncoding]);
+      PASS_EQUAL(written, [NSString stringWithUTF8String: texts[i]],
+	"round trip of %s", texts[i])
+    }
+
+  result = [NSArray arrayWithObject: [NSDecimalNumber
+    decimalNumberWithString: @"-12345678901234567890.12345"]];
+  data = [NSJSONSerialization dataWithJSONObject: result options: 0 error: NULL];
+  written = AUTORELEASE([[NSString alloc] initWithData: data
+    encoding: NSUTF8StringEncoding]);
+  PASS_EQUAL(written, @"[-12345678901234567890.12345]",
+    "all digits of a decimal number are written")
+
+  PASS(nil == [NSJSONSerialization
+    dataWithJSONObject: [NSDecimalNumber notANumber] options: 0 error: NULL],
+    "a decimal not-a-number is not written")
+
+  END_SET("NSJSONSerialization large numbers")
+
   return 0;
 }
