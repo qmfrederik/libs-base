@@ -29,6 +29,7 @@
 #  include <objc/encoding.h>
 #endif
 
+#import "Foundation/NSAutoreleasePool.h"
 #import "Foundation/NSException.h"
 
 /**
@@ -103,17 +104,24 @@ NSSelectorFromString(NSString *aSelectorName)
 GS_DECLARE Class
 NSClassFromString(NSString *aClassName)
 {
+  Class	result = (Class)0;
+
   if (aClassName != nil)
     {
-      int	len = [aClassName length];
-      char	buf[len+1];
+      ENTER_POOL
+      const char	*name = [aClassName UTF8String];
 
-      [aClassName getCString: buf
-		   maxLength: len + 1
-		    encoding: NSASCIIStringEncoding];
-      return objc_lookUpClass (buf);
+      /* A name containing a NUL is not the name of any class, but the
+       * runtime would only see the part before it.
+       */
+      if (name != NULL && strlen(name)
+	== [aClassName lengthOfBytesUsingEncoding: NSUTF8StringEncoding])
+	{
+	  result = objc_lookUpClass(name);
+	}
+      LEAVE_POOL
     }
-  return (Class)0;
+  return result;
 }
 
 /**
