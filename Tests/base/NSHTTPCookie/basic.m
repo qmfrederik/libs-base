@@ -71,6 +71,24 @@ int main()
   PASS([cookie isSecure], "NSHTTPCookie is secure");
   PASS([cookie isHTTPOnly], "NSHTTPCookie is HTTPOnly");
   
+  /* A URL with no path gets the default of "/". */
+  dict = [NSDictionary dictionaryWithObject: @"a=b" forKey: @"Set-Cookie"];
+  cookies = [NSHTTPCookie cookiesWithResponseHeaderFields: dict
+    forURL: [NSURL URLWithString: @"http://example.com"]];
+  PASS([cookies count] == 1
+    && [[[cookies objectAtIndex: 0] path] isEqual: @"/"],
+    "a cookie from a URL without a path has the path /");
+  cookies = [NSHTTPCookie cookiesWithResponseHeaderFields: dict
+    forURL: [NSURL URLWithString: @"http://example.com?q=1"]];
+  PASS([cookies count] == 1
+    && [[[cookies objectAtIndex: 0] path] isEqual: @"/"],
+    "a cookie from a URL with only a query has the path /");
+  cookies = [NSHTTPCookie cookiesWithResponseHeaderFields: dict
+    forURL: [NSURL URLWithString: @"http://example.com/x/y"]];
+  PASS([cookies count] == 1
+    && [[[cookies objectAtIndex: 0] path] isEqual: @"/x"],
+    "a cookie has the path of the directory of its URL");
+
   [arp release]; arp = nil;
   return 0;
 }

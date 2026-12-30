@@ -153,6 +153,11 @@ static NSMutableArray *GSCookieStrings(NSString *string);
     {
       defaultPath = [defaultPath stringByDeletingLastPathComponent];
     }
+  /* RFC 6265, section 5.1.4 */
+  if (NO == [defaultPath hasPrefix: @"/"])
+    {
+      defaultPath = @"/";
+    }
 
   cookies = GSCookieStrings(field);
   count = [cookies count];
