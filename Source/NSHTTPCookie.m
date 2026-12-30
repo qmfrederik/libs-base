@@ -45,9 +45,29 @@
 #import "Foundation/NSDateFormatter.h"
 #import "Foundation/NSLocale.h"
 #import "Foundation/NSTimeZone.h"
+#import "Foundation/NSCharacterSet.h"
+#import "Foundation/NSDate.h"
+#import "Foundation/NSScanner.h"
+#import "GNUstepBase/NSString+GNUstepBase.h"
 #import "GNUstepBase/Unicode.h"
 
 static NSString * const HTTPCookieHTTPOnly = @"HTTPOnly";
+
+BOOL
+GSCookieHostIsAddress(NSString *host)
+{
+  NSString	*last;
+
+  if ([host rangeOfString: @":"].length > 0)
+    {
+      return YES;	// IPv6
+    }
+  /* A top level domain is never numeric.
+   */
+  last = [[host componentsSeparatedByString: @"."] lastObject];
+  return [last length] > 0 && [[last stringByTrimmingCharactersInSet:
+    [NSCharacterSet decimalDigitCharacterSet]] length] == 0;
+}
 
 // Internal data storage
 typedef struct {
@@ -172,13 +192,53 @@ static NSMutableArray *GSCookieStrings(NSString *string);
       NS_ENDHANDLER
       if ([dict count])
 	{
-	  if ([dict objectForKey: NSHTTPCookiePath] == nil)
+	  NSString	*path = [dict objectForKey: NSHTTPCookiePath];
+	  NSString	*domain = [dict objectForKey: NSHTTPCookieDomain];
+	  NSString	*maxAge = [dict objectForKey: NSHTTPCookieMaximumAge];
+
+	  path = [path stringByTrimmingSpaces];
+	  if (path == nil
+	    || (NO == [path hasPrefix: @"/"] && [defaultPath hasPrefix: @"/"]))
 	    {
-	      [dict setObject: defaultPath forKey: NSHTTPCookiePath];
+	      path = defaultPath;
 	    }
-	  if ([dict objectForKey: NSHTTPCookieDomain] == nil)
+	  [dict setObject: path forKey: NSHTTPCookiePath];
+
+	  /* A cookie domain starting with a dot covers subdomains, one
+	   * without is for that host only.
+	   */
+	  domain = [domain stringByTrimmingSpaces];
+	  while ([domain hasPrefix: @"."])
 	    {
-	      [dict setObject: defaultDomain forKey: NSHTTPCookieDomain];
+	      domain = [domain substringFromIndex: 1];
+	    }
+	  if ([domain length] == 0)
+	    {
+	      domain = defaultDomain;
+	    }
+	  else if (NO == GSCookieHostIsAddress(domain))
+	    {
+	      domain = [@"." stringByAppendingString: domain];
+	    }
+	  [dict setObject: domain forKey: NSHTTPCookieDomain];
+
+	  /* Max-Age takes precedence over Expires.
+	   */
+	  if (maxAge != nil)
+	    {
+	      NSScanner		*scanner;
+	      long long		age;
+
+	      scanner = [NSScanner scannerWithString:
+		[maxAge stringByTrimmingSpaces]];
+	      if ([scanner scanLongLong: &age] && [scanner isAtEnd])
+		{
+		  NSDate	*expires;
+
+		  expires = (age <= 0) ? [NSDate distantPast]
+		    : [NSDate dateWithTimeIntervalSinceNow: age];
+		  [dict setObject: expires forKey: NSHTTPCookieExpires];
+		}
 	    }
 	  cookie = [NSHTTPCookie cookieWithProperties: dict];
 	}

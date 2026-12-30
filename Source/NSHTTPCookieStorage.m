@@ -27,10 +27,13 @@
 #import "GSURLPrivate.h"
 #import "Foundation/NSSet.h"
 #import "Foundation/NSArray.h"
+#import "Foundation/NSCharacterSet.h"
+#import "Foundation/NSDate.h"
 #import "Foundation/NSFileManager.h"
 #import "Foundation/NSPathUtilities.h"
 #import "Foundation/NSString.h"
 #import "Foundation/NSDistributedNotificationCenter.h"
+#import "GNUstepBase/NSURL+GNUstepBase.h"
 
 static NSString *objectObserver = @"org.GNUstep.NSHTTPCookieStorage";
 
@@ -47,6 +50,77 @@ typedef struct {
 @interface NSHTTPCookieStorage (Private)
 - (void) _updateFromCookieStore;
 @end
+
+/* RFC 6265 domain matching.  A cookie domain starting with a dot covers the
+ * domain and its subdomains, one without is for that host only.
+ */
+static BOOL
+domainMatches(NSString *host, NSString *domain)
+{
+  host = [host lowercaseString];
+  domain = [domain lowercaseString];
+  if ([domain hasPrefix: @"."])
+    {
+      if (NO == GSCookieHostIsAddress(host) && [host hasSuffix: domain])
+	{
+	  return YES;
+	}
+      domain = [domain substringFromIndex: 1];
+    }
+  return [host isEqualToString: domain];
+}
+
+/* Whether a response from the host is allowed to set a cookie for domain.
+ */
+static BOOL
+mayUseDomain(NSString *host, NSString *domain)
+{
+  if (NO == domainMatches(host, domain))
+    {
+      return NO;
+    }
+  if ([domain hasPrefix: @"."])
+    {
+      NSString	*name;
+
+      /* We have no list of public suffixes, but can at least refuse a
+       * cookie for a whole top level domain.
+       */
+      name = [domain stringByTrimmingCharactersInSet:
+	[NSCharacterSet characterSetWithCharactersInString: @"."]];
+      if ([name rangeOfString: @"."].length == 0
+	&& [host caseInsensitiveCompare: name] != NSOrderedSame)
+	{
+	  return NO;
+	}
+    }
+  return YES;
+}
+
+static BOOL
+pathMatches(NSString *requestPath, NSString *cookiePath)
+{
+  NSUInteger	length = [cookiePath length];
+
+  if ([requestPath isEqualToString: cookiePath])
+    {
+      return YES;
+    }
+  if (NO == [requestPath hasPrefix: cookiePath])
+    {
+      return NO;
+    }
+  return [cookiePath hasSuffix: @"/"]
+    || [requestPath characterAtIndex: length] == '/';
+}
+
+static NSString *
+decodedPath(NSString *path)
+{
+  NSString	*decoded = [path stringByRemovingPercentEncoding];
+
+  return decoded ? decoded : path;
+}
 
 @implementation NSHTTPCookieStorage
 
@@ -154,7 +228,6 @@ static gs_mutex_t            classLock = GS_MUTEX_INIT_STATIC;
   unsigned 	count;
 
   [this->_lock lock];
-  /* FIXME: Handle Max-age */
   count = [this->_cookies count];
   while (count-- > 0)
     {
@@ -189,18 +262,14 @@ static gs_mutex_t            classLock = GS_MUTEX_INIT_STATIC;
   remove_ck = nil;
   while ((ck = [ckenum nextObject]))
     {
-      if ([name isEqual: [ck name]] && [path isEqual: [ck path]])
+      /* The domain must always match, or one site could replace (and so
+       * remove) the cookies of another.
+       */
+      if ([name isEqual: [ck name]] && [path isEqual: [ck path]]
+	&& [domain caseInsensitiveCompare: [ck domain]] == NSOrderedSame)
         {
-	  /* The Apple documentation says the domain should match and 
-	  RFC 2965 says they should match, though the original Netscape docs 
-	  doesn't mention that the domain should match, so here, if the
-	  version is explicitely set to 0, we don't require it */
-	  id ckv = [[ck properties] objectForKey: NSHTTPCookieVersion];
-	  if ((ckv && [ckv intValue] == 0) || [domain isEqual: [ck domain]])
-	    {
-	      remove_ck = ck;
-	      break;
-	    }
+	  remove_ck = ck;
+	  break;
 	}
     }
   if (remove_ck != nil && cookie != remove_ck)
@@ -314,16 +383,43 @@ static gs_mutex_t            classLock = GS_MUTEX_INIT_STATIC;
   NSMutableArray 	*a = [NSMutableArray array];
   NSEnumerator 		*ckenum;
   NSHTTPCookie 		*cookie;
-  NSString 		*receive_domain = [URL host];
+  NSString 		*host = [URL host];
+  NSString 		*scheme = [[URL scheme] lowercaseString];
+  NSString 		*path;
+  NSDate 		*now;
+  BOOL 			secure;
+
+  if (host == nil)
+    {
+      return a;
+    }
+  secure = [scheme isEqualToString: @"https"]
+    || [scheme isEqualToString: @"wss"];
+  path = decodedPath([URL pathWithEscapes]);
+  if ([path length] == 0)
+    {
+      path = @"/";
+    }
+  now = [NSDate date];
 
   [this->_lock lock];
   ckenum = [this->_cookies objectEnumerator];
   while ((cookie = [ckenum nextObject]))
     {
-      if ([receive_domain hasSuffix: [cookie domain]])
+      NSDate	*expires = [cookie expiresDate];
+
+      if (NO == domainMatches(host, [cookie domain])
+	|| ([cookie isSecure] && NO == secure)
+	|| NO == pathMatches(path, decodedPath([cookie path])))
 	{
-	  [a addObject: cookie];
+	  continue;
 	}
+      if ([expires isKindOfClass: [NSDate class]]
+	&& [expires compare: now] != NSOrderedDescending)
+	{
+	  continue;
+	}
+      [a addObject: cookie];
     }
   [this->_lock unlock];
   return a;
@@ -375,10 +471,19 @@ static gs_mutex_t            classLock = GS_MUTEX_INIT_STATIC;
     {
       NSHTTPCookie	*ck = [cookies objectAtIndex: count];
 
-      if (this->_policy == NSHTTPCookieAcceptPolicyOnlyFromMainDocumentDomain
-        && [[URL host] hasSuffix: [mainDocumentURL host]] == NO)
+      if (URL != nil && NO == mayUseDomain([URL host], [ck domain]))
 	{
 	  continue;
+	}
+      if (this->_policy == NSHTTPCookieAcceptPolicyOnlyFromMainDocumentDomain)
+	{
+	  NSString	*main = [mainDocumentURL host];
+
+	  if (main == nil || NO == domainMatches([URL host],
+	    [@"." stringByAppendingString: main]))
+	    {
+	      continue;
+	    }
 	}
       [self _setCookieNoNotify: ck];
       changed = YES;

@@ -55,6 +55,11 @@
  * Private accessors for URL loading classes
  */
 
+/* Returns YES if the host is an IP address rather than a name.
+ */
+BOOL
+GSCookieHostIsAddress(NSString *host);
+
 @interface	NSURL (Private)
 - (NSString*) _requestPath: (BOOL)withoutQuery;
 @end
