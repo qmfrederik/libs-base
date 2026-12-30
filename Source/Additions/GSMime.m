@@ -1274,7 +1274,7 @@ wordData(NSString *word, BOOL *encoded)
 	    case ChunkFootA:
 	      if (*src == '\n')
 		{
-		  ctxt->state = ChunkFootA;
+		  ctxt->state = ChunkFoot;
 		}
 	      src++;
 	      break;
@@ -1428,6 +1428,27 @@ wordData(NSString *word, BOOL *encoded)
 - (BOOL) isInBody
 {
   return (flags.inBody == 1) ? YES : NO;
+}
+
+/* Returns YES if the headers have announced the length of the body (or
+ * that it is chunked) and the whole of it has not been parsed, so that an
+ * end of data now would mean that the document had been cut short.
+ */
+- (BOOL) _isTruncated
+{
+  GSMimeHeader	*hdr;
+
+  if (flags.complete == 1 || flags.inBody == 0)
+    {
+      return NO;
+    }
+  hdr = [document headerNamed: @"transfer-encoding"];
+  if ([[[hdr value] lowercaseString] isEqualToString: @"chunked"])
+    {
+      return [context atEnd] ? NO : YES;
+    }
+  hdr = [document headerNamed: @"content-length"];
+  return [[hdr value] longLongValue] > (long long)rawBodyLength ? YES : NO;
 }
 
 /**

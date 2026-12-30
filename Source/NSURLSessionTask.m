@@ -302,6 +302,9 @@ errorForCURLcode(CURL *handle, CURLcode code, char errorBuffer[CURL_ERROR_SIZE])
       case CURLE_RECV_ERROR:
         urlError = NSURLErrorResourceUnavailable;
         break;
+      case CURLE_PARTIAL_FILE:
+        urlError = NSURLErrorNetworkConnectionLost;
+        break;
 
       /* Callback Errors */
       case CURLE_ABORTED_BY_CALLBACK:
@@ -1496,6 +1499,7 @@ combineFragments(NSArray *fragments)
   if (internal->_properties & GSURLSessionUpdatesDelegate)
     {
       if (internal->_properties & GSURLSessionWritesDataToFile
+	&& nil == error
 	&& [internal->_delegate
 	  respondsToSelector: didFinishDownloadingToURLSel])
         {
@@ -1545,7 +1549,8 @@ combineFragments(NSArray *fragments)
 
       dataTask = (NSURLSessionDataTask *)self;
       fragments = [internal->_taskData objectForKey: taskTransferDataKey];
-      combined = combineFragments(fragments);
+      /* Data received before a failure is incomplete, don't hand it out. */
+      combined = error ? nil : combineFragments(fragments);
 
       inv = GSURLSessionInvocation(dataTask,
 	@selector(_callDataCompletionHandlerWithData:response:error:));
@@ -1567,6 +1572,12 @@ combineFragments(NSArray *fragments)
       downloadTask = (NSURLSessionDownloadTask *)self;
       tempFile = [internal->_taskData
 	objectForKey: taskTemporaryFileLocationKey];
+      if (error != nil && tempFile != nil)
+	{
+	  [[NSFileManager defaultManager] removeItemAtURL: tempFile
+						    error: NULL];
+	  tempFile = nil;
+	}
 
       inv = GSURLSessionInvocation(downloadTask,
 	@selector(_callDownloadCompletionHandlerWithURL:response:error:));

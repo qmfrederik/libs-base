@@ -50,6 +50,10 @@
 #import "GNUstepBase/NSString+GNUstepBase.h"
 #import "GNUstepBase/NSURL+GNUstepBase.h"
 
+@interface	GSMimeParser (GSTruncation)
+- (BOOL) _isTruncated;
+@end
+
 @interface GSMimeHeader (HTTPRequest)
 - (void) addToBuffer: (NSMutableData*)buf
              masking: (NSMutableData**)masked;
@@ -1180,6 +1184,21 @@ typedef struct {
       [_parser setMultipartAsData: YES];
     }
   wasInHeaders = [_parser isInHeaders];
+  if (readCount == 0 && [_parser _isTruncated])
+    {
+      /* The connection was closed before the announced end of the body.
+       */
+      if (_debug)
+	{
+	  NSLog(@"%@ HTTP response truncated - %@", self, _parser);
+	}
+      e = [NSError errorWithDomain: NSURLErrorDomain
+			      code: NSURLErrorNetworkConnectionLost
+			  userInfo: nil];
+      [self stopLoading];		// breaks retain loops
+      [this->client URLProtocol: self didFailWithError: e];
+      return;
+    }
   d = [NSData dataWithBytes: buffer length: readCount];
   if ([_parser parse: d] == NO && (_complete = [_parser isComplete]) == NO)
     {
@@ -1267,7 +1286,8 @@ typedef struct {
 	  [document deleteHeaderNamed: @"http"];
 	  [_response _setHeaders: [document allHeaders]];
 
-	  if (_statusCode == 204 || _statusCode == 304)
+	  if (_statusCode == 204 || _statusCode == 304
+	    || [[this->request HTTPMethod] isEqualToString: @"HEAD"])
 	    {
 	      _complete = YES;	// No body expected.
 	    }
