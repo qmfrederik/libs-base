@@ -312,6 +312,14 @@ GS_EXPORT_CLASS
               withDestinationPath: (NSString*)destPath
                             error: (NSError *_Nullable *_Nullable)error;
 
+/**
+ * Returns the path stored in the symbolic link at path, without resolving it.
+ * <br />
+ * Returns nil and sets error if path is not a symbolic link which can be read.
+ */
+- (NSString*) destinationOfSymbolicLinkAtPath: (NSString*)path
+                                        error: (NSError**)error;
+
 - (BOOL) setAttributes: (NSDictionary *)attributes
 	  ofItemAtPath: (NSString*)path
 		 error: (NSError**)error;

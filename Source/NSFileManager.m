@@ -1941,6 +1941,48 @@ static gs_mutex_t       classLock = GS_MUTEX_INIT_STATIC;
   return result;
 }
 
+- (NSString*) destinationOfSymbolicLinkAtPath: (NSString*)path
+                                        error: (NSError**)error
+{
+  NSString	*result = [self pathContentOfSymbolicLinkAtPath: path];
+
+  if (nil == result && error != NULL)
+    {
+      NSMutableDictionary	*info;
+      NSInteger			code = NSFileReadUnknownError;
+#ifdef HAVE_READLINK
+      /* Fetch this before anything else can change errno.
+       */
+      NSError			*underlying = [NSError _last];
+
+      if ([underlying code] == ENOENT)
+	{
+	  code = NSFileReadNoSuchFileError;
+	}
+      else if ([underlying code] == EACCES)
+	{
+	  code = NSFileReadNoPermissionError;
+	}
+#endif
+
+      info = [NSMutableDictionary dictionaryWithCapacity: 2];
+      if (path != nil)
+	{
+	  [info setObject: path forKey: NSFilePathErrorKey];
+	}
+#ifdef HAVE_READLINK
+      if (underlying != nil)
+	{
+	  [info setObject: underlying forKey: NSUnderlyingErrorKey];
+	}
+#endif
+      *error = [NSError errorWithDomain: NSCocoaErrorDomain
+				   code: code
+			       userInfo: info];
+    }
+  return result;
+}
+
 - (BOOL) fileExistsAtPath: (NSString*)path
 {
   return [self fileExistsAtPath: path isDirectory: 0];
