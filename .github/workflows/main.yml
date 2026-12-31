@@ -275,6 +275,7 @@ jobs:
           install: >
             git
             make
+            patch
             pkg-config
             libxml2-devel
             libxslt-devel
@@ -310,7 +311,7 @@ jobs:
         if: env.IS_WINDOWS_MSVC == 'true'
         with:
           msystem: MSYS
-          install: make autoconf automake libtool pkg-config
+          install: make autoconf automake libtool pkg-config patch
           # make Windows packages like Clang available in MSYS
           path-type: inherit
       
@@ -376,6 +377,21 @@ jobs:
           fi
           ./configure $CONFIGURE_OPTS
           make -j$(nproc) && make install
+
+      # Prototype: process creation is slow under MSYS2, so use a version of
+      # gnustep-tests that starts fewer processes per test.
+      - name: Patch gnustep-tests
+        run: |
+          . $INSTALL_PATH/share/GNUstep/Makefiles/GNUstep.sh
+          GT=`which gnustep-tests`
+          # strip CRs in case the checkout converted line endings
+          sed -e 's/\r$//' .github/scripts/gnustep-tests.patch > gnustep-tests.patch
+          if patch --dry-run "$GT" < gnustep-tests.patch; then
+            patch "$GT" < gnustep-tests.patch
+          else
+            echo "::warning::gnustep-tests.patch does not apply to this tools-make version; using the stock gnustep-tests"
+          fi
+          rm -f gnustep-tests.patch
 
       - name: Run tests
         continue-on-error: ${{ matrix.allow-test-failures || false }}
